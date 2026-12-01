@@ -8,7 +8,7 @@
     "postbuild": "node scripts/stamp-sw.mjs",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --import tsx --no-warnings --test lib/syncMerge.test.ts lib/syncService.test.ts"
+    "test": "node --import tsx --no-warnings --test \"lib/**/*.test.ts\""
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.116.0",

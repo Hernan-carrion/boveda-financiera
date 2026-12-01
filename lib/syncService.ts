@@ -45,6 +45,7 @@ const TABLAS = [
   "notas",
   "habitos",
   "habito_registros",
+  "previsiones",
 ] as const;
 
 export type TablaSync = (typeof TABLAS)[number];

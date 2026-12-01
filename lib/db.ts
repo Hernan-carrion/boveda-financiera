@@ -316,6 +316,31 @@ export interface HabitoRegistro extends Sincronizable {
   hecho: boolean;
 }
 
+export type TipoPrevision = "gasto" | "ahorro" | "ingreso" | "nota";
+export type RepeticionPrevision = "ninguna" | "mensual" | "anual";
+
+/**
+ * Previsión del calendario: algo que se espera que pase en el futuro (un gasto,
+ * un ahorro, un ingreso o una simple nota). No mueve plata ni toca saldos — es
+ * sólo para ir viendo cómo viene el mes. Si `repetir` no es "ninguna", `fecha`
+ * es la primera ocurrencia y las siguientes se calculan al mostrar el mes.
+ */
+export interface Prevision extends Sincronizable {
+  id?: number;
+  tipo: TipoPrevision;
+  titulo: string;
+  /** "yyyy-MM-dd" */
+  fecha: string;
+  /** 0 en las notas. */
+  monto: number;
+  moneda: Moneda;
+  repetir: RepeticionPrevision;
+  nota?: string;
+  /** Ya pasó / ya se hizo. Sólo tiene sentido si no se repite. */
+  cumplida?: boolean;
+  eliminado?: boolean;
+}
+
 export const bovedaDB = new Dexie("BovedaFinancieraDB") as Dexie & {
   cuentas: EntityTable<Cuenta, "id">;
   transacciones: EntityTable<Transaccion, "id">;
@@ -335,6 +360,7 @@ export const bovedaDB = new Dexie("BovedaFinancieraDB") as Dexie & {
   notas: EntityTable<Nota, "id">;
   habitos: EntityTable<Habito, "id">;
   habito_registros: EntityTable<HabitoRegistro, "id">;
+  previsiones: EntityTable<Prevision, "id">;
 };
 
 bovedaDB.version(1).stores({
@@ -475,6 +501,14 @@ bovedaDB.version(10).stores({
 bovedaDB.version(11).stores({
   compras_tarjeta:
     "++id, tarjeta_id, periodo_inicio, moneda, fecha, eliminado, last_updated",
+});
+
+/**
+ * v12 — calendario de previsiones (`previsiones`): gastos, ahorros, ingresos y
+ * notas esperados a futuro, con borrado lógico como el resto.
+ */
+bovedaDB.version(12).stores({
+  previsiones: "++id, fecha, tipo, eliminado, last_updated",
 });
 
 /**

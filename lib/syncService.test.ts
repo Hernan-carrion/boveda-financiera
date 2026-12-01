@@ -5,6 +5,7 @@ import { bovedaDB, onEscrituraLocal } from "./db";
 import { NubeFalsa, type Fila } from "./test-support/nubeFalsa";
 import { vaciarLocalStorage } from "./test-support/entorno";
 import { __usarSupabaseDePrueba, pullFromCloud, pushToCloud } from "./syncService";
+import { borrarPrevision, crearPrevision } from "./previsionesActions";
 
 /**
  * Tests del motor de sync de punta a punta: la base real (Dexie con sus
@@ -318,5 +319,36 @@ describe("saldos de cuentas", () => {
     await bovedaDB.cuentas.update(2, { saldo: 850 });
     await pushToCloud();
     assert.equal(nube.fila("cuentas", 2)?.saldo, 850);
+  });
+});
+
+describe("previsiones (calendario)", () => {
+  const datos = {
+    tipo: "ahorro" as const,
+    titulo: "Aguinaldo para la moto",
+    fecha: "2027-06-30",
+    monto: 120000,
+    moneda: "ARS" as const,
+    repetir: "ninguna" as const,
+  };
+
+  test("se suben a la nube y otro dispositivo las baja con su borrado incluido", async () => {
+    const viva = await crearPrevision(datos);
+    const borrada = await crearPrevision({ ...datos, titulo: "Se cancela" });
+    await borrarPrevision(borrada);
+
+    const r = await pushToCloud();
+    assert.ok(r.ok, r.detail);
+    assert.equal(nube.fila("previsiones", viva)?.titulo, "Aguinaldo para la moto");
+    assert.equal(nube.fila("previsiones", borrada)?.eliminado, true);
+
+    // "Otro dispositivo": base vacía que sólo baja de la nube.
+    await bovedaDB.delete();
+    await bovedaDB.open();
+    vaciarLocalStorage();
+    const bajada = await pullFromCloud();
+    assert.ok(bajada.ok, bajada.detail);
+    assert.equal((await bovedaDB.previsiones.get(viva))?.monto, 120000);
+    assert.equal((await bovedaDB.previsiones.get(borrada))?.eliminado, true, "el borrado no resucita");
   });
 });

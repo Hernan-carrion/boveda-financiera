@@ -230,6 +230,22 @@ create table if not exists public.habito_registros (
   last_updated text
 );
 
+-- ----- Calendario de previsiones (gastos/ahorros/ingresos esperados) -----
+
+create table if not exists public.previsiones (
+  id           bigint primary key,
+  tipo         text,
+  titulo       text,
+  fecha        text,
+  monto        double precision default 0,
+  moneda       text,
+  repetir      text default 'ninguna',
+  nota         text,
+  cumplida     boolean default false,
+  eliminado    boolean default false,
+  last_updated text
+);
+
 -- ----- Notificaciones push de recordatorios -----
 -- A diferencia de las demás tablas, esta NO se sincroniza con Dexie/local: es
 -- pura infraestructura server-side. Guarda la suscripción Web Push (endpoint
@@ -264,7 +280,8 @@ begin
                            'presupuestos','suscripciones','metas_ahorro',
                            'configuracion','compras_tarjeta','dias_trabajados',
                            'proyectos','tareas','recordatorios','notas',
-                           'habitos','habito_registros','push_subscriptions']
+                           'habitos','habito_registros','previsiones',
+                           'push_subscriptions']
   loop
     execute format('alter table public.%I enable row level security;', t);
     execute format('drop policy if exists "boveda_rw" on public.%I;', t);

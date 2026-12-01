@@ -12,6 +12,7 @@ import {
   BarChart3,
   Receipt,
   CalendarCheck,
+  CalendarDays,
   ListFilter,
   CheckSquare,
   Bell,
@@ -47,6 +48,7 @@ export const navGroups: { label: string; tone: NavTone; links: NavLink[] }[] = [
     links: [
       { href: "/", label: "Dashboard", Icon: Wallet },
       { href: "/movimientos", label: "Movimientos", Icon: ListFilter },
+      { href: "/calendario", label: "Calendario", Icon: CalendarDays },
       { href: "/presupuestos", label: "Presupuestos", Icon: Target },
       { href: "/metas", label: "Metas", Icon: PiggyBank },
       { href: "/suscripciones", label: "Suscripciones", Icon: Repeat },

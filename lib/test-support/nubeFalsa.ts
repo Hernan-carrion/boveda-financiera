@@ -9,6 +9,7 @@ export type Fila = Record<string, unknown> & { id: number };
 export class NubeFalsa {
   private tablas = new Map<string, Map<number, Fila>>();
   private rechazos: ((tabla: string, fila: Fila) => string | null)[] = [];
+  private unicas = new Map<string, string[][]>();
   readonly upserts: { tabla: string; ids: number[] }[] = [];
   falloDeRed = false;
 
@@ -27,6 +28,11 @@ export class NubeFalsa {
   /** Rechaza el upsert de las filas para las que `regla` devuelva un mensaje de error. */
   rechazarSi(regla: (tabla: string, fila: Fila) => string | null): void {
     this.rechazos.push(regla);
+  }
+
+  /** Restricción única como la de Postgres: dos ids distintos no pueden compartir estos campos. */
+  unica(tabla: string, ...campos: string[]): void {
+    this.unicas.set(tabla, [...(this.unicas.get(tabla) ?? []), campos]);
   }
 
   upsertsEn(tabla: string): number {
@@ -64,6 +70,18 @@ export class NubeFalsa {
           for (const regla of this.rechazos) {
             const motivo = regla(tabla, fila);
             if (motivo) return { error: { message: motivo } };
+          }
+        }
+        for (const campos of this.unicas.get(tabla) ?? []) {
+          for (const fila of lote) {
+            const choca = this.filas(tabla).some(
+              (otra) => otra.id !== fila.id && campos.every((c) => otra[c] === fila[c]),
+            );
+            if (choca) {
+              return {
+                error: { message: `duplicate key value violates unique constraint "${tabla}_${campos.join("_")}_key"` },
+              };
+            }
           }
         }
         const t = this.tabla(tabla);

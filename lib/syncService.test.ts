@@ -204,19 +204,6 @@ describe("pull", () => {
     assert.equal((await bovedaDB.transacciones.get(10))?.descripcion, "de la nube");
   });
 
-  test("una fila que choca con un índice único no frena a las demás", async () => {
-    await bovedaDB.dias_trabajados.add({ fecha: "2026-10-05", turno: "completo", monto: 40000 });
-    nube.sembrar("dias_trabajados", [
-      { id: 111, fecha: "2026-10-05", turno: "medio", monto: 20000, last_updated: FUTURO }, // misma fecha, otro id
-      { id: 222, fecha: "2026-10-06", turno: "completo", monto: 40000, last_updated: FUTURO },
-    ]);
-
-    const r = await pullFromCloud();
-    assert.equal(r.ok, false);
-    assert.match(r.detail ?? "", /dias_trabajados/);
-    assert.ok(await bovedaDB.dias_trabajados.get(222), "la fila sin conflicto sí se aplicó");
-  });
-
   test("empate de timestamp con contenido distinto lo gana la nube (cuenta con saldo viejo)", async () => {
     await bovedaDB.cuentas.update(2, { saldo: 100, last_updated: "2026-09-11T03:02:46.403Z" });
     nube.sembrar("cuentas", cuentasNube(200, "2026-09-11T03:02:46.403Z"));
@@ -402,5 +389,206 @@ describe("sesión con la nube (la nube cerrada a usuarios anónimos)", () => {
     assert.ok(r.ok);
     assert.doesNotMatch(r.message, /iniciá sesión/i);
     assert.ok(await bovedaDB.transacciones.get(30));
+  });
+});
+
+describe("claves naturales (el mismo dato cargado en dos dispositivos)", () => {
+  const dia = (id: number, fecha: string, last_updated: string, turno = "completo") => ({
+    id,
+    fecha,
+    turno,
+    monto: turno === "completo" ? 40000 : 20000,
+    last_updated,
+  });
+
+  test("el mismo día con otro id y la nube más nueva: gana la nube y no queda ningún error", async () => {
+    await bovedaDB.dias_trabajados.add({ fecha: "2026-10-05", turno: "completo", monto: 40000 });
+    nube.sembrar("dias_trabajados", [
+      dia(111, "2026-10-05", FUTURO, "medio"),
+      dia(222, "2026-10-06", FUTURO),
+    ]);
+
+    const r = await pullFromCloud();
+    assert.ok(r.ok, r.detail);
+    const dias = await bovedaDB.dias_trabajados.orderBy("fecha").toArray();
+    assert.deepEqual(dias.map((d) => [d.id, d.fecha, d.turno]), [
+      [111, "2026-10-05", "medio"],
+      [222, "2026-10-06", "completo"],
+    ]);
+  });
+
+  test("el mismo día y la fila local más nueva: adopta el id de la nube y la sube sin chocar", async () => {
+    nube.unica("dias_trabajados", "fecha");
+    nube.sembrar("dias_trabajados", [dia(111, "2026-10-05", VIEJO, "completo")]);
+    await bovedaDB.dias_trabajados.add({ fecha: "2026-10-05", turno: "medio", monto: 20000 }); // sellada con la hora de hoy
+
+    // Sin resolver, subir la fila local chocaría con la restricción única de la nube.
+    const choque = await pushToCloud();
+    assert.equal(choque.ok, false);
+    assert.match(choque.detail ?? "", /duplicate key/);
+
+    const bajada = await pullFromCloud();
+    assert.ok(bajada.ok, bajada.detail);
+    assert.equal(bajada.conflictos, 1);
+    assert.deepEqual((await bovedaDB.dias_trabajados.toArray()).map((d) => [d.id, d.turno]), [[111, "medio"]]);
+
+    const subida = await pushToCloud();
+    assert.ok(subida.ok, subida.detail);
+    assert.equal(nube.fila("dias_trabajados", 111)?.turno, "medio");
+    assert.equal(nube.filas("dias_trabajados").length, 1);
+  });
+
+  test("lo que baja la nube con una clave repetida no dispara el auto-push (sólo lo reasignado se sube)", async () => {
+    let avisos = 0;
+    const quitar = onEscrituraLocal(() => void (avisos += 1));
+    await bovedaDB.dias_trabajados.add({ fecha: "2026-10-05", turno: "completo", monto: 40000 });
+    await esperar();
+    avisos = 0;
+    nube.sembrar("dias_trabajados", [dia(111, "2026-10-05", FUTURO, "medio")]);
+
+    await pullFromCloud();
+    await esperar();
+    assert.equal(avisos, 0);
+    quitar();
+  });
+
+  test("una marca de hábito duplicada en la nube (sin restricción única) converge a la más nueva y es estable", async () => {
+    const marca = (id: number, hecho: boolean, last_updated: string) => ({
+      id,
+      habito_id: 4,
+      fecha: "2026-10-05",
+      hecho,
+      last_updated,
+    });
+    nube.sembrar("habito_registros", [
+      marca(5, false, "2026-10-13T10:00:00.000Z"),
+      marca(9, true, "2026-10-13T12:00:00.000Z"),
+    ]);
+
+    const r1 = await pullFromCloud();
+    assert.ok(r1.ok, r1.detail);
+    assert.deepEqual((await bovedaDB.habito_registros.toArray()).map((m) => [m.id, m.hecho]), [[9, true]]);
+
+    const r2 = await pullFromCloud();
+    assert.ok(r2.ok, r2.detail);
+    assert.equal(r2.conflictos, 0);
+    assert.deepEqual((await bovedaDB.habito_registros.toArray()).map((m) => [m.id, m.hecho]), [[9, true]]);
+  });
+
+  test("una clave de configuración con otro id en la nube reemplaza a la local sin chocar", async () => {
+    // La base nueva trae la cotización por defecto (id 1, sello de época).
+    const local = await bovedaDB.configuracion.where("clave").equals("cotizacion_usd").first();
+    assert.equal(local?.id, 1);
+    nube.sembrar("configuracion", [
+      { id: 77, clave: "cotizacion_usd", valor: "1450", last_updated: "2026-10-13T10:00:00.000Z" },
+    ]);
+
+    const r = await pullFromCloud();
+    assert.ok(r.ok, r.detail);
+    const filas = await bovedaDB.configuracion.where("clave").equals("cotizacion_usd").toArray();
+    assert.deepEqual(filas.map((f) => [f.id, f.valor]), [[77, "1450"]]);
+  });
+
+  test("con descarga forzada la nube gana aunque la fila local sea más nueva", async () => {
+    await bovedaDB.dias_trabajados.put({ id: 1, fecha: "2026-10-05", turno: "completo", monto: 40000, last_updated: FUTURO });
+    nube.sembrar("dias_trabajados", [dia(111, "2026-10-05", VIEJO, "medio")]);
+
+    await pullFromCloud({ forzar: true });
+    assert.deepEqual((await bovedaDB.dias_trabajados.toArray()).map((d) => [d.id, d.turno]), [[111, "medio"]]);
+  });
+});
+
+describe("resúmenes de tarjeta (montos que se suman entre dispositivos)", () => {
+  const SELLO = "2026-10-13T10:00:00.000Z";
+  const resumen = (monto_total: number, monto_pagado: number, last_updated: string) => ({
+    id: 5,
+    tarjeta_id: 1,
+    periodo: "2026-12",
+    monto_total,
+    monto_pagado,
+    estado: monto_pagado <= 0 ? "pendiente" : monto_pagado >= monto_total ? "pagada" : "parcial",
+    last_updated,
+  });
+  const local = async () => bovedaDB.deudas_tarjetas.get(5);
+
+  /** Deja el dispositivo y la nube de acuerdo en el resumen (y registra ese punto en común). */
+  async function sincronizadoEn(total: number, pagado: number) {
+    nube.sembrar("deudas_tarjetas", [resumen(total, pagado, SELLO)]);
+    const r = await pullFromCloud();
+    assert.ok(r.ok, r.detail);
+    assert.equal((await local())?.monto_total, total);
+  }
+
+  test("los dos cargaron una compra en cuotas en el mismo período: se suman las dos", async () => {
+    await sincronizadoEn(100000, 0);
+
+    nube.sembrar("deudas_tarjetas", [resumen(150000, 0, FUTURO)]); // otro dispositivo: +50.000
+    await bovedaDB.deudas_tarjetas.update(5, { monto_total: 130000, estado: "pendiente" }); // este, desactualizado: +30.000
+
+    const r = await pushToCloud();
+    assert.ok(r.ok, r.detail);
+    assert.equal(r.conflictos, 1);
+    assert.equal(nube.fila("deudas_tarjetas", 5)?.monto_total, 180000);
+    assert.equal((await local())?.monto_total, 180000);
+  });
+
+  test("cada dispositivo movió un campo distinto: se conserva cada cambio y el estado se recalcula", async () => {
+    await sincronizadoEn(100000, 0);
+
+    nube.sembrar("deudas_tarjetas", [resumen(150000, 0, FUTURO)]); // la nube: +50.000 de consumos
+    await bovedaDB.deudas_tarjetas.update(5, { monto_pagado: 40000, estado: "parcial" }); // acá: se pagaron 40.000
+
+    const r = await pushToCloud();
+    assert.ok(r.ok, r.detail);
+    const enNube = nube.fila("deudas_tarjetas", 5);
+    assert.deepEqual([enNube?.monto_total, enNube?.monto_pagado, enNube?.estado], [150000, 40000, "parcial"]);
+  });
+
+  test("si se pagó todo entre los dos cambios el estado queda pagada", async () => {
+    await sincronizadoEn(100000, 0);
+    nube.sembrar("deudas_tarjetas", [resumen(100000, 60000, FUTURO)]); // otro dispositivo pagó 60.000
+    await bovedaDB.deudas_tarjetas.update(5, { monto_pagado: 40000, estado: "parcial" }); // acá se pagaron 40.000
+
+    await pushToCloud();
+    const enNube = nube.fila("deudas_tarjetas", 5);
+    assert.deepEqual([enNube?.monto_pagado, enNube?.estado], [100000, "pagada"]);
+  });
+
+  test("el mismo conflicto resuelto en un pull también conserva los dos cambios", async () => {
+    await sincronizadoEn(100000, 0);
+    nube.sembrar("deudas_tarjetas", [resumen(150000, 0, FUTURO)]);
+    await bovedaDB.deudas_tarjetas.update(5, { monto_total: 130000 });
+
+    const r = await pullFromCloud();
+    assert.equal(r.conflictos, 1);
+    assert.equal((await local())?.monto_total, 180000);
+    await pushToCloud();
+    assert.equal(nube.fila("deudas_tarjetas", 5)?.monto_total, 180000);
+  });
+
+  test("si el push falla justo después de conciliar, al reintentar no se suma dos veces", async () => {
+    await sincronizadoEn(100000, 0);
+    nube.sembrar("deudas_tarjetas", [resumen(150000, 0, FUTURO)]);
+    await bovedaDB.deudas_tarjetas.update(5, { monto_total: 130000 });
+
+    let rechazar = true;
+    nube.rechazarSi((t) => (t === "deudas_tarjetas" && rechazar ? "falló la red" : null));
+    assert.equal((await pushToCloud()).ok, false);
+    assert.equal(nube.fila("deudas_tarjetas", 5)?.monto_total, 150000, "la nube sigue igual");
+
+    rechazar = false;
+    await pushToCloud();
+    assert.equal(nube.fila("deudas_tarjetas", 5)?.monto_total, 180000, "se suma una sola vez");
+  });
+
+  test("sólo cambió un lado: se transmite tal cual, sin sumas raras", async () => {
+    await sincronizadoEn(100000, 0);
+    await bovedaDB.deudas_tarjetas.update(5, { monto_total: 130000 });
+    await pushToCloud();
+    assert.equal(nube.fila("deudas_tarjetas", 5)?.monto_total, 130000);
+
+    nube.sembrar("deudas_tarjetas", [resumen(130000, 25000, FUTURO)]);
+    await pullFromCloud();
+    assert.equal((await local())?.monto_pagado, 25000);
   });
 });

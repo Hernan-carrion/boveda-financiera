@@ -62,7 +62,8 @@ export default function FilaOcurrencia({
           <span className={cn("block truncate text-sm text-zinc-200", o.cumplida && "line-through")}>{o.titulo}</span>
           <span className="flex flex-wrap items-center gap-x-2 text-xs text-subtle">
             <span className={color.texto}>{ETIQUETA_TIPO[o.tipo]}</span>
-            {!manual && <span>Suscripción{o.cumplida ? " · ya cobrada" : ""}</span>}
+            {o.origen === "suscripcion" && <span>Suscripción{o.cumplida ? " · ya cobrada" : ""}</span>}
+            {o.origen === "tarjeta" && <span>Tarjeta{o.cumplida ? " · pagado" : " · vence"}</span>}
             {manual && o.repite && (
               <span className="inline-flex items-center gap-1">
                 <Repeat size={11} aria-hidden />

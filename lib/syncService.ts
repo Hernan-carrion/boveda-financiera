@@ -2,11 +2,14 @@ import type { Table } from "dexie";
 import { bovedaDB, marcarTransaccionRemota, onEscrituraLocal } from "./db";
 import { supabase as supabaseReal } from "./supabase";
 import {
+  conciliarContadores,
   esMasNueva,
+  estadoDeuda,
   filasAPullear,
   filasAPushear,
-  resolverSaldo,
+  resolverClavesUnicas,
   type FilaSync,
+  type ResolucionClaves,
 } from "./syncMerge";
 
 /**
@@ -22,8 +25,18 @@ import {
  * de las cuentas son la excepción: si dos dispositivos los movieron, se
  * concilian sumando las diferencias (ver `resolverSaldo`).
  *
- * Limitaciones conocidas: la comparación usa el reloj de cada dispositivo, y
- * dos dispositivos que creen filas sin conexión pueden generar el mismo `id`.
+ * Los saldos de las cuentas y los montos de los resúmenes de tarjeta se
+ * concilian por diferencia (CONTADORES); el mismo día / marca de hábito /
+ * clave de configuración creado en dos dispositivos se unifica en el id de la
+ * nube (CLAVES_UNICAS).
+ *
+ * Limitaciones conocidas:
+ *  - La comparación usa el reloj de cada dispositivo: con la hora muy
+ *    desfasada, un empate de fechas puede resolverse a favor del equivocado.
+ *  - Dos dispositivos que crean sin conexión el resumen de tarjeta de un mismo
+ *    período (mismo tarjeta_id + periodo, ids distintos) dejan dos filas: no
+ *    hay clave única que las junte ni forma de borrarlas (la sync sólo hace
+ *    upsert).
  */
 
 const TABLAS = [
@@ -49,6 +62,29 @@ const TABLAS = [
 ] as const;
 
 export type TablaSync = (typeof TABLAS)[number];
+
+/**
+ * Tablas con campos que se mueven por diferencia (un saldo, los montos de un
+ * resumen de tarjeta): si dos dispositivos los cambian a la vez no gana el más
+ * nuevo, se suman los dos cambios (ver `conciliarContadores`).
+ */
+const CONTADORES = {
+  cuentas: ["saldo"],
+  deudas_tarjetas: ["monto_total", "monto_pagado"],
+} as const;
+type TablaConContadores = keyof typeof CONTADORES;
+const esContador = (t: string): t is TablaConContadores => t in CONTADORES;
+
+/**
+ * Filas con una clave "natural" única (un día, una marca de hábito, una clave
+ * de configuración) que dos dispositivos pueden crear con ids distintos: se
+ * unifican en el id de la nube (ver `resolverClavesUnicas`).
+ */
+const CLAVES_UNICAS: Partial<Record<TablaSync, string[]>> = {
+  dias_trabajados: ["fecha"],
+  habito_registros: ["habito_id", "fecha"],
+  configuracion: ["clave"],
+};
 
 // Cliente de la nube. Es un `let` sólo para que los tests puedan reemplazarlo
 // por una nube falsa (ver lib/syncService.test.ts); en la app nunca cambia.
@@ -93,6 +129,20 @@ const SIN_CONFIG: SyncResult = {
 const BASE_KEY = "boveda_sync_saldo_base";
 type Bases = Record<string, number>;
 
+const claveBase = (tabla: TablaConContadores, id: number, campo: string) =>
+  tabla === "cuentas" ? String(id) : `${tabla}:${id}:${campo}`;
+
+function fijarBases(tabla: TablaConContadores, id: number, fila: FilaSync, bases: Bases): void {
+  for (const campo of CONTADORES[tabla]) bases[claveBase(tabla, id, campo)] = Number(fila[campo] ?? 0);
+}
+
+/** Campos que dependen de los contadores y hay que recalcular al conciliarlos. */
+function derivados(tabla: TablaConContadores, valores: Record<string, number>): Record<string, unknown> {
+  return tabla === "deudas_tarjetas"
+    ? { estado: estadoDeuda(valores.monto_total ?? 0, valores.monto_pagado ?? 0) }
+    : {};
+}
+
 function leerBases(): Bases {
   if (typeof window === "undefined") return {};
   try {
@@ -108,6 +158,20 @@ function guardarBases(bases: Bases): void {
     window.localStorage.setItem(BASE_KEY, JSON.stringify(bases));
   } catch {
     /* almacenamiento no disponible: se vuelve a decidir por fecha */
+  }
+}
+
+/**
+ * Olvida los saldos base de este dispositivo. Se usa después de restaurar un
+ * respaldo: sin punto en común conocido, la sync decide por fecha y no suma
+ * la diferencia del respaldo encima del saldo de la nube.
+ */
+export function olvidarSaldosBase(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(BASE_KEY);
+  } catch {
+    /* almacenamiento no disponible */
   }
 }
 
@@ -158,8 +222,9 @@ async function subirFilas(
   return { subidas, falla };
 }
 
-/** Qué cuentas hay que subir, conciliando saldos con la nube. */
-async function cuentasASubir(
+/** Qué filas con contadores hay que subir, conciliándolas con la nube. */
+async function contadoresASubir(
+  tabla: TablaConContadores,
   locales: FilaSync[],
   nube: FilaSync[],
   bases: Bases,
@@ -176,10 +241,10 @@ async function cuentasASubir(
       continue;
     }
 
-    const r = resolverSaldo(local.saldo as number, remota.saldo as number, bases[id]);
+    const r = conciliarContadores(local, remota, [...CONTADORES[tabla]], (c) => bases[claveBase(tabla, id, c)]);
     switch (r.accion) {
       case "nada":
-        bases[id] = local.saldo as number;
+        fijarBases(tabla, id, local, bases);
         if (esMasNueva(local.last_updated, remota.last_updated)) subir.push(local);
         break;
       case "subir":
@@ -188,13 +253,14 @@ async function cuentasASubir(
       case "bajar":
         break; // lo trae el pull
       case "ambos": {
-        // Se conservan los dos movimientos: saldo de la nube + lo que cambió acá.
-        // La base pasa a ser el saldo de la nube sobre el que se sumó, así un
+        // Se conservan los dos cambios: lo de la nube + lo que cambió acá. La
+        // base pasa a ser el valor de la nube sobre el que se sumó, así un
         // push fallido no vuelve a sumar la diferencia dos veces.
         resultado.conflictos += 1;
-        bases[id] = remota.saldo as number;
-        await bovedaDB.cuentas.update(id, { saldo: r.saldo });
-        subir.push({ ...local, saldo: r.saldo, last_updated: new Date().toISOString() });
+        fijarBases(tabla, id, remota, bases);
+        const cambios = { ...r.valores, ...derivados(tabla, r.valores) };
+        await bovedaDB.table(tabla).update(id, cambios);
+        subir.push({ ...local, ...cambios, last_updated: new Date().toISOString() });
         break;
       }
       case "fecha":
@@ -229,10 +295,11 @@ export async function pushToCloud(): Promise<SyncResult> {
         continue;
       }
 
-      const esCuentas = tabla === "cuentas";
-      const nube = await leerNube(tabla, esCuentas ? "id,last_updated,saldo" : "id,last_updated");
-      const aSubir = esCuentas
-        ? await cuentasASubir(locales, nube, bases, resultado)
+      const conContadores = esContador(tabla);
+      const columnas = conContadores ? ["id", "last_updated", ...CONTADORES[tabla]].join(",") : "id,last_updated";
+      const nube = await leerNube(tabla, columnas);
+      const aSubir = conContadores
+        ? await contadoresASubir(tabla, locales, nube, bases, resultado)
         : filasAPushear(locales, new Map(nube.map((n) => [n.id as number, n.last_updated ?? null])));
 
       if (aSubir.length === 0) {
@@ -246,7 +313,7 @@ export async function pushToCloud(): Promise<SyncResult> {
       }));
       const { subidas, falla } = await subirFilas(tabla, conSello);
 
-      if (esCuentas) for (const f of subidas) bases[f.id as number] = f.saldo as number;
+      if (conContadores) for (const f of subidas) fijarBases(tabla, f.id as number, f, bases);
       porTabla[tabla] = subidas.length;
       if (falla) throw new Error(falla);
     } catch (err) {
@@ -321,8 +388,9 @@ async function aplicarFilas(tbl: Table, filas: FilaSync[]): Promise<number> {
   }
 }
 
-/** Qué cuentas de la nube hay que aplicar, conciliando saldos con lo local. */
-async function cuentasABajar(
+/** Qué filas con contadores de la nube hay que aplicar, conciliándolas con lo local. */
+async function contadoresABajar(
+  tabla: TablaConContadores,
   locales: Map<number, FilaSync>,
   nube: FilaSync[],
   bases: Bases,
@@ -335,36 +403,57 @@ async function cuentasABajar(
     const local = locales.get(id);
     if (!local) {
       aplicar.push(remota);
-      bases[id] = remota.saldo as number;
+      fijarBases(tabla, id, remota, bases);
       continue;
     }
 
-    const r = resolverSaldo(local.saldo as number, remota.saldo as number, bases[id]);
+    const r = conciliarContadores(local, remota, [...CONTADORES[tabla]], (c) => bases[claveBase(tabla, id, c)]);
     switch (r.accion) {
       case "nada":
-        bases[id] = remota.saldo as number;
+        fijarBases(tabla, id, remota, bases);
         if (filasAPullear(new Map([[id, local]]), [remota]).length > 0) aplicar.push(remota);
         break;
       case "bajar":
         aplicar.push(remota);
-        bases[id] = remota.saldo as number;
+        fijarBases(tabla, id, remota, bases);
         break;
       case "subir":
         break; // lo sube el push
       case "ambos":
         resultado.conflictos += 1;
-        bases[id] = remota.saldo as number;
-        await bovedaDB.cuentas.update(id, { saldo: r.saldo });
+        fijarBases(tabla, id, remota, bases);
+        await bovedaDB.table(tabla).update(id, { ...r.valores, ...derivados(tabla, r.valores) });
         break;
       case "fecha":
         if (filasAPullear(new Map([[id, local]]), [remota]).length > 0) {
           aplicar.push(remota);
-          bases[id] = remota.saldo as number;
+          fijarBases(tabla, id, remota, bases);
         }
         break;
     }
   }
   return aplicar;
+}
+
+/**
+ * Aplica la resolución de claves naturales: borra las filas locales que
+ * pierden y deja las que ganan con el id de la nube. Va marcada como escritura
+ * remota (no dispara el auto-push); si hubo filas reasignadas, la sync las
+ * sube después porque se cuentan como conflicto.
+ */
+async function aplicarResolucionClaves(
+  tbl: Table,
+  res: ResolucionClaves,
+  resultado: { conflictos: number },
+): Promise<void> {
+  const ids = [...res.borrarLocales, ...res.reasignar.map((r) => r.desde)];
+  if (ids.length === 0) return;
+  await bovedaDB.transaction("rw", tbl, async () => {
+    marcarTransaccionRemota();
+    await tbl.bulkDelete(ids);
+    if (res.reasignar.length > 0) await tbl.bulkPut(res.reasignar.map((r) => r.fila) as never[]);
+  });
+  resultado.conflictos += res.reasignar.length;
 }
 
 /**
@@ -399,13 +488,20 @@ export async function pullFromCloud(
       const locales = new Map(
         ((await tbl.toArray()) as FilaSync[]).map((f) => [f.id as number, f]),
       );
-      const esCuentas = tabla === "cuentas";
-      const aplicar =
-        esCuentas && !forzar
-          ? await cuentasABajar(locales, nube, bases, resultado)
+      const conContadores = esContador(tabla);
+      let aplicar =
+        conContadores && !forzar
+          ? await contadoresABajar(tabla, locales, nube, bases, resultado)
           : filasAPullear(locales, nube, forzar);
 
-      if (esCuentas && forzar) for (const n of nube) bases[n.id as number] = n.saldo as number;
+      if (conContadores && forzar) for (const n of nube) fijarBases(tabla, n.id as number, n, bases);
+
+      const claves = CLAVES_UNICAS[tabla];
+      if (claves) {
+        const res = resolverClavesUnicas(claves, locales, nube, aplicar, forzar);
+        aplicar = res.aplicar;
+        await aplicarResolucionClaves(tbl, res, resultado);
+      }
 
       const omitidas = aplicar.length > 0 ? await aplicarFilas(tbl, aplicar) : 0;
       porTabla[tabla] = aplicar.length - omitidas;
@@ -582,7 +678,12 @@ export function startAutoSync(
   const programarAutoPush = () => {
     if (autoPushPendiente) clearTimeout(autoPushPendiente);
     autoPushPendiente = setTimeout(() => {
-      void pushConCola().then((r) => onAutoPushResult?.(r));
+      void pushConCola().then((r) => {
+        // Una fila que choca con una clave única de la nube (ej: el mismo día
+        // cargado en otro dispositivo) se resuelve bajando primero.
+        if (!r.ok && /duplicate key|unique constraint/i.test(r.detail ?? "")) programarPull();
+        onAutoPushResult?.(r);
+      });
     }, 700);
   };
   const quitarListenerEscritura = onEscrituraLocal(programarAutoPush);

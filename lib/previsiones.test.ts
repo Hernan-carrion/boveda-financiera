@@ -1,13 +1,17 @@
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
-import type { DeudaTarjeta, Prevision, Suscripcion, Tarjeta } from "./db.ts";
+import type { Cuenta, DeudaTarjeta, Prevision, Suscripcion, Tarjeta, Transaccion } from "./db.ts";
 import {
   agruparPorDia,
-  cuotasTarjetasDelPeriodo,
   ocurrenciasDelMes,
   previsionesEnMes,
+  proximasOcurrencias,
+  proyectarSaldo,
+  realDelMes,
   suscripcionesEnMes,
+  tarjetasEnMes,
   totalesDelMes,
+  type DatosCalendario,
 } from "./previsiones.ts";
 
 const prev = (extra: Partial<Prevision>): Prevision => ({
@@ -30,6 +34,33 @@ const sub = (extra: Partial<Suscripcion>): Suscripcion => ({
   cuenta_id: 2,
   dia_cobro: 5,
   activa: true,
+  ...extra,
+});
+
+const tarjeta = (extra: Partial<Tarjeta> = {}): Tarjeta => ({
+  id: 1,
+  nombre: "Visa",
+  dia_cierre: 20,
+  dia_vencimiento: 5,
+  limite: 1,
+  moneda: "ARS",
+  ...extra,
+});
+
+const deuda = (extra: Partial<DeudaTarjeta> = {}): DeudaTarjeta => ({
+  tarjeta_id: 1,
+  periodo: "2026-12",
+  monto_total: 10000,
+  monto_pagado: 0,
+  estado: "pendiente",
+  ...extra,
+});
+
+const datos = (extra: Partial<DatosCalendario> = {}): DatosCalendario => ({
+  previsiones: [],
+  suscripciones: [],
+  tarjetas: [],
+  deudas: [],
   ...extra,
 });
 
@@ -127,10 +158,55 @@ describe("suscripcionesEnMes", () => {
       sub({ id: 4, ultimo_cobro_periodo: "2026-11" }),
     ];
     const out = suscripcionesEnMes(s, dic, HOY);
-    assert.deepEqual(out.map((o) => [o.clave.split("-")[0], o.cumplida]), [
-      ["s3", true],
-      ["s4", false],
-    ]);
+    assert.deepEqual(
+      out.map((o) => [o.clave.split("-")[0], o.cumplida]),
+      [
+        ["s3", true],
+        ["s4", false],
+      ],
+    );
+  });
+});
+
+describe("tarjetasEnMes", () => {
+  test("el resumen del período cae en ese mes, el día de vencimiento, por lo que falta pagar", () => {
+    const [o] = tarjetasEnMes([tarjeta()], [deuda({ monto_pagado: 4000 })], dic);
+    assert.equal(o.fecha, "2026-12-05");
+    assert.equal(o.monto, 6000);
+    assert.equal(o.tipo, "gasto");
+    assert.equal(o.origen, "tarjeta");
+    assert.equal(o.cumplida, false);
+  });
+
+  test("un resumen pagado entero queda cumplido con su monto total", () => {
+    const [o] = tarjetasEnMes([tarjeta()], [deuda({ monto_pagado: 10000, estado: "pagada" })], dic);
+    assert.equal(o.cumplida, true);
+    assert.equal(o.monto, 10000);
+  });
+
+  test("vencimiento 31 cae el último día de un mes corto; otros períodos y deudas en cero no aparecen", () => {
+    const feb = { year: 2027, month: 1 };
+    assert.equal(
+      tarjetasEnMes([tarjeta({ dia_vencimiento: 31 })], [deuda({ periodo: "2027-02" })], feb)[0]?.fecha,
+      "2027-02-28",
+    );
+    assert.equal(tarjetasEnMes([tarjeta()], [deuda({ periodo: "2027-01" })], dic).length, 0);
+    assert.equal(tarjetasEnMes([tarjeta()], [deuda({ monto_total: 0 })], dic).length, 0);
+  });
+
+  test("una tarjeta por moneda, cada una con su deuda", () => {
+    const out = tarjetasEnMes(
+      [tarjeta(), tarjeta({ id: 2, nombre: "Amex", moneda: "USD" })],
+      [deuda(), deuda({ tarjeta_id: 2, monto_total: 80 })],
+      dic,
+    );
+    assert.deepEqual(
+      out.map((o) => [o.titulo, o.moneda, o.monto]),
+      [
+        ["Resumen Amex", "USD", 80],
+        ["Resumen Visa", "ARS", 10000],
+      ],
+    );
   });
 });
 
@@ -143,7 +219,9 @@ describe("totales y agrupación", () => {
       prev({ id: 4, tipo: "nota", monto: 5 }),
       prev({ id: 5, tipo: "ahorro", monto: 50, moneda: "USD" }),
     ];
-    const t = totalesDelMes(ocurrenciasDelMes(p, [sub({ monto: 5000 })], dic, HOY));
+    const t = totalesDelMes(
+      ocurrenciasDelMes(datos({ previsiones: p, suscripciones: [sub({ monto: 5000 })] }), dic, HOY),
+    );
     assert.deepEqual(t.ARS, { gastos: 35000, ahorros: 20000, ingresos: 100000, libre: 45000 });
     assert.deepEqual(t.USD, { gastos: 0, ahorros: 50, ingresos: 0, libre: -50 });
   });
@@ -155,8 +233,13 @@ describe("totales y agrupación", () => {
   test("agrupa por día", () => {
     const mapa = agruparPorDia(
       ocurrenciasDelMes(
-        [prev({ id: 1, fecha: "2026-12-05" }), prev({ id: 2, fecha: "2026-12-05" }), prev({ id: 3, fecha: "2026-12-09" })],
-        [],
+        datos({
+          previsiones: [
+            prev({ id: 1, fecha: "2026-12-05" }),
+            prev({ id: 2, fecha: "2026-12-05" }),
+            prev({ id: 3, fecha: "2026-12-09" }),
+          ],
+        }),
         dic,
         HOY,
       ),
@@ -167,33 +250,113 @@ describe("totales y agrupación", () => {
   });
 });
 
-describe("cuotasTarjetasDelPeriodo", () => {
-  const tarjetas: Tarjeta[] = [
-    { id: 1, nombre: "Visa", dia_cierre: 20, dia_vencimiento: 5, limite: 1, moneda: "ARS" },
-    { id: 2, nombre: "Amex", dia_cierre: 20, dia_vencimiento: 5, limite: 1, moneda: "USD" },
-  ];
-  const deuda = (extra: Partial<DeudaTarjeta>): DeudaTarjeta => ({
-    tarjeta_id: 1,
-    periodo: "2026-12",
-    monto_total: 10000,
-    monto_pagado: 0,
-    estado: "pendiente",
+const cuenta = (extra: Partial<Cuenta>): Cuenta => ({
+  id: 1,
+  nombre: "Mercado Pago",
+  tipo: "digital",
+  moneda: "ARS",
+  saldo: 100000,
+  ...extra,
+});
+
+describe("proyectarSaldo", () => {
+  test("saldo actual más lo que falta entrar, menos lo que falta gastar; el ahorro se descuenta aparte", () => {
+    const d = datos({
+      previsiones: [
+        prev({ id: 1, tipo: "ingreso", monto: 50000, fecha: "2026-12-20" }),
+        prev({ id: 2, tipo: "gasto", monto: 30000, fecha: "2026-12-10" }),
+        prev({ id: 3, tipo: "ahorro", monto: 10000, fecha: "2026-12-28" }),
+      ],
+    });
+    const p = proyectarSaldo(d, [cuenta({ saldo: 100000 }), cuenta({ id: 2, saldo: 5000 })], dic, HOY).ARS;
+    assert.deepEqual(p, {
+      saldoActual: 105000,
+      ingresos: 50000,
+      gastos: 30000,
+      ahorros: 10000,
+      saldoEstimado: 125000,
+      disponible: 115000,
+    });
+  });
+
+  test("lo cumplido, las notas y las suscripciones ya cobradas no se vuelven a contar", () => {
+    const d = datos({
+      previsiones: [
+        prev({ id: 1, monto: 30000, cumplida: true }),
+        prev({ id: 2, tipo: "nota", monto: 9 }),
+      ],
+      suscripciones: [sub({ ultimo_cobro_periodo: "2026-12" })],
+    });
+    assert.equal(proyectarSaldo(d, [cuenta({})], dic, HOY).ARS?.gastos, 0);
+  });
+
+  test("hacia un mes futuro acumula todos los meses desde el actual", () => {
+    const d = datos({
+      previsiones: [prev({ id: 1, tipo: "gasto", monto: 1000, fecha: "2026-12-10", repetir: "mensual" })],
+    });
+    const feb = { year: 2027, month: 1 };
+    assert.equal(proyectarSaldo(d, [cuenta({})], feb, HOY).ARS?.gastos, 3000); // dic + ene + feb
+  });
+
+  test("un mes pasado no tiene proyección, y una moneda sin cuentas no se proyecta", () => {
+    assert.deepEqual(proyectarSaldo(datos(), [cuenta({})], { year: 2026, month: 10 }, HOY), {});
+    const d = datos({ previsiones: [prev({ moneda: "USD", monto: 50 })] });
+    const p = proyectarSaldo(d, [cuenta({})], dic, HOY);
+    assert.equal(p.USD, undefined);
+  });
+});
+
+describe("realDelMes", () => {
+  const tx = (extra: Partial<Transaccion>): Transaccion => ({
+    id: 1,
+    cuenta_id: 1,
+    tipo: "egreso",
+    monto: 1000,
+    moneda: "ARS",
+    categoria: "Comida",
+    descripcion: "x",
+    fecha: new Date(2026, 11, 10, 12).toISOString(),
     ...extra,
   });
 
-  test("suma lo pendiente del período por moneda", () => {
-    const out = cuotasTarjetasDelPeriodo(
-      [deuda({ monto_pagado: 4000 }), deuda({ tarjeta_id: 2, monto_total: 80 }), deuda({ periodo: "2027-01", monto_total: 999 })],
-      tarjetas,
-      "2026-12",
+  test("suma gastos e ingresos del mes por moneda, sin eliminados ni cambios de divisa ni préstamos", () => {
+    const r = realDelMes(
+      [
+        tx({ id: 1, monto: 4000 }),
+        tx({ id: 2, tipo: "ingreso", monto: 90000 }),
+        tx({ id: 3, monto: 777, eliminado: true }),
+        tx({ id: 4, monto: 555, categoria: "Cambio de divisa" }),
+        tx({ id: 5, tipo: "prestamo", monto: 321 }),
+        tx({ id: 6, monto: 20, moneda: "USD" }),
+        tx({ id: 7, monto: 999, fecha: new Date(2026, 10, 30, 12).toISOString() }),
+      ],
+      dic,
     );
-    assert.deepEqual(out, { ARS: 6000, USD: 80 });
+    assert.deepEqual(r.ARS, { gastos: 4000, ingresos: 90000 });
+    assert.deepEqual(r.USD, { gastos: 20, ingresos: 0 });
   });
 
-  test("lo ya pagado del todo no suma", () => {
+  test("el mes se toma en hora local: un movimiento a las 23:30 del último día es de ese mes", () => {
+    const r = realDelMes([tx({ fecha: new Date(2026, 11, 31, 23, 30).toISOString() })], dic);
+    assert.equal(r.ARS?.gastos, 1000);
+  });
+});
+
+describe("proximasOcurrencias", () => {
+  test("trae lo no cumplido de los próximos días, cruzando de mes", () => {
+    const hoy = new Date(2026, 11, 28); // 28 de diciembre
+    const d = datos({
+      previsiones: [
+        prev({ id: 1, fecha: "2026-12-27", titulo: "ayer" }),
+        prev({ id: 2, fecha: "2026-12-28", titulo: "hoy" }),
+        prev({ id: 3, fecha: "2027-01-02", titulo: "en 5 días" }),
+        prev({ id: 4, fecha: "2027-01-20", titulo: "lejos" }),
+        prev({ id: 5, fecha: "2026-12-30", titulo: "hecha", cumplida: true }),
+      ],
+    });
     assert.deepEqual(
-      cuotasTarjetasDelPeriodo([deuda({ monto_pagado: 10000, estado: "pagada" })], tarjetas, "2026-12"),
-      {},
+      proximasOcurrencias(d, 7, hoy).map((o) => o.titulo),
+      ["hoy", "en 5 días"],
     );
   });
 });

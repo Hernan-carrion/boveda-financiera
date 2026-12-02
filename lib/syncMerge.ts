@@ -109,3 +109,133 @@ export function resolverSaldo(
   if (cambioLocal && !cambioNube) return { saldo: local, accion: "subir" };
   return { saldo: redondear(nube + (local - base)), accion: "ambos" };
 }
+
+/* ------------------------- Contadores (varios campos) ------------------------ */
+
+/**
+ * Estado de un resumen de tarjeta según lo pagado. Es el mismo cálculo que usa
+ * `lib/actions.ts` al cargar compras y pagos; la sync lo necesita para
+ * recalcularlo cuando concilia los montos de dos dispositivos.
+ */
+export function estadoDeuda(total: number, pagado: number): "pendiente" | "parcial" | "pagada" {
+  if (pagado <= 0) return "pendiente";
+  if (pagado >= total) return "pagada";
+  return "parcial";
+}
+
+/**
+ * Como `resolverSaldo`, pero para una fila con varios campos que se mueven por
+ * diferencia (ej: `monto_total` y `monto_pagado` de un resumen de tarjeta).
+ * Cada campo se concilia por separado contra su propio punto en común; la
+ * acción de la fila es la que corresponde al conjunto:
+ *  - "nada": ningún campo cambió.
+ *  - "fecha": a algún campo le falta el punto en común → decide el timestamp.
+ *  - "bajar"/"subir": sólo cambió la nube / sólo cambió este dispositivo.
+ *  - "ambos": cambiaron los dos lados (aunque sea en campos distintos): se
+ *    conservan las dos modificaciones campo por campo.
+ */
+export function conciliarContadores(
+  local: FilaSync,
+  remota: FilaSync,
+  campos: string[],
+  baseDe: (campo: string) => number | undefined,
+): { valores: Record<string, number>; accion: AccionSaldo } {
+  const valores: Record<string, number> = {};
+  const acciones: AccionSaldo[] = [];
+  for (const campo of campos) {
+    const r = resolverSaldo(Number(local[campo] ?? 0), Number(remota[campo] ?? 0), baseDe(campo));
+    valores[campo] = r.saldo;
+    acciones.push(r.accion);
+  }
+
+  const cambian = acciones.filter((a) => a !== "nada");
+  if (cambian.length === 0) return { valores, accion: "nada" };
+  if (cambian.includes("fecha")) return { valores, accion: "fecha" };
+  if (cambian.every((a) => a === "bajar")) return { valores, accion: "bajar" };
+  if (cambian.every((a) => a === "subir")) return { valores, accion: "subir" };
+  return { valores, accion: "ambos" };
+}
+
+/* ----------------------------- Claves naturales ----------------------------- */
+
+export interface ResolucionClaves {
+  /** Filas de la nube que sí hay que aplicar (sin choques ni duplicados). */
+  aplicar: FilaSync[];
+  /** Filas locales que pierden contra una de la nube con la misma clave natural. */
+  borrarLocales: number[];
+  /**
+   * Filas locales que ganan pero tienen OTRO id que la de la nube para la misma
+   * clave: adoptan el id de la nube (borrando el viejo) y la sync las sube encima.
+   */
+  reasignar: { desde: number; fila: FilaSync }[];
+}
+
+/**
+ * Dos dispositivos pueden crear, sin conexión, la misma fila "natural" (el
+ * mismo día trabajado, la misma marca de hábito, la misma clave de
+ * configuración) con ids distintos. El índice único local las rechaza y la
+ * nube (donde hay restricción única) rechaza la segunda: la fila quedaba
+ * afuera para siempre. Esta regla unifica todo en UN id —el de la fila más
+ * nueva de la nube— y deja que gane el contenido más nuevo:
+ *  - la nube gana si su fila es igual o más nueva que la local (o si `forzar`);
+ *  - si la local es estrictamente más nueva, adopta el id de la nube.
+ * Si la propia nube tiene varias filas con la misma clave (sin restricción
+ * única), todas se reducen a la más nueva (ante empate, la de menor id), así
+ * todos los dispositivos convergen a la misma.
+ */
+export function resolverClavesUnicas(
+  campos: string[],
+  locales: Map<number, FilaSync>,
+  nube: FilaSync[],
+  aplicar: FilaSync[],
+  forzar = false,
+): ResolucionClaves {
+  const clave = (f: FilaSync): string | null => {
+    const partes = campos.map((c) => f[c]);
+    return partes.some((p) => p === undefined || p === null) ? null : partes.map(String).join("\u0001");
+  };
+
+  const mejorNube = new Map<string, FilaSync>();
+  for (const n of nube) {
+    const k = n.id == null ? null : clave(n);
+    if (k === null) continue;
+    const actual = mejorNube.get(k);
+    const gana =
+      !actual ||
+      esMasNueva(n.last_updated, actual.last_updated) ||
+      ((n.last_updated ?? "") === (actual.last_updated ?? "") && (n.id as number) < (actual.id as number));
+    if (gana) mejorNube.set(k, n);
+  }
+
+  const localPorClave = new Map<string, FilaSync>();
+  for (const l of locales.values()) {
+    const k = clave(l);
+    if (k !== null) localPorClave.set(k, l);
+  }
+
+  // Sólo se aplican las que son LA mejor de su clave (o no tienen clave completa).
+  const porAplicar = new Map<number, FilaSync>();
+  for (const a of aplicar) {
+    const k = clave(a);
+    if (k === null || mejorNube.get(k)?.id === a.id) porAplicar.set(a.id as number, a);
+  }
+
+  const borrarLocales: number[] = [];
+  const reasignar: { desde: number; fila: FilaSync }[] = [];
+
+  for (const [k, mejor] of mejorNube) {
+    const local = localPorClave.get(k);
+    if (!local || local.id === mejor.id) continue;
+
+    const gana = forzar || !esMasNueva(local.last_updated, mejor.last_updated);
+    if (gana) {
+      borrarLocales.push(local.id as number);
+      porAplicar.set(mejor.id as number, mejor);
+    } else {
+      reasignar.push({ desde: local.id as number, fila: { ...local, id: mejor.id } });
+      porAplicar.delete(mejor.id as number);
+    }
+  }
+
+  return { aplicar: [...porAplicar.values()], borrarLocales, reasignar };
+}

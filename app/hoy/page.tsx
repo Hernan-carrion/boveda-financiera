@@ -3,12 +3,15 @@
 import { useMemo } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import Link from "next/link";
-import { CheckSquare, Circle, Bell, Flame } from "lucide-react";
+import { CheckSquare, Circle, Bell, Flame, CalendarDays } from "lucide-react";
 import { bovedaDB } from "@/lib/db";
 import { completarTarea, marcarHabito } from "@/lib/actions";
 import { diasHasta, hoyISO } from "@/lib/recordatorios";
 import { calcularRacha } from "@/lib/habitos";
-import { cn } from "@/lib/utils";
+import { proximasOcurrencias } from "@/lib/previsiones";
+import { cn, formatMonedaCompact } from "@/lib/utils";
+import { COLOR_TIPO } from "@/components/PrevisionForm";
+import { diaCorto } from "@/components/FilaOcurrencia";
 import { SectionTitle, EmptyState, PageHeader, LoadingState, inlineLinkCls } from "@/components/ui";
 
 /**
@@ -30,7 +33,26 @@ export default function HoyPage() {
     [],
   );
 
+  const previsiones = useLiveQuery(() => bovedaDB.previsiones.toArray(), []);
+  const suscripciones = useLiveQuery(() => bovedaDB.suscripciones.toArray(), []);
+  const tarjetas = useLiveQuery(() => bovedaDB.tarjetas.toArray(), []);
+  const deudas = useLiveQuery(() => bovedaDB.deudas_tarjetas.toArray(), []);
+
   const hoy = hoyISO();
+
+  const platas = useMemo(
+    () =>
+      proximasOcurrencias(
+        {
+          previsiones: previsiones ?? [],
+          suscripciones: suscripciones ?? [],
+          tarjetas: tarjetas ?? [],
+          deudas: deudas ?? [],
+        },
+        7,
+      ),
+    [previsiones, suscripciones, tarjetas, deudas],
+  );
 
   const tareasHoy = useMemo(() => {
     return (tareas ?? [])
@@ -204,6 +226,39 @@ export default function HoyPage() {
                 </li>
               );
             })}
+          </ul>
+        )}
+      </section>
+
+      <section>
+        <SectionTitle>Plata que viene (7 días)</SectionTitle>
+        {previsiones === undefined || suscripciones === undefined ? (
+          <LoadingState rows={2} />
+        ) : platas.length === 0 ? (
+          <EmptyState>
+            Nada previsto para esta semana.{" "}
+            <Link href="/calendario" className={inlineLinkCls}>
+              Abrir el calendario
+            </Link>
+            .
+          </EmptyState>
+        ) : (
+          <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line">
+            {platas.map((o) => (
+              <li key={o.clave} className="flex items-center gap-3 bg-surface px-4 py-3">
+                <CalendarDays size={16} className={cn("shrink-0", COLOR_TIPO[o.tipo].texto)} />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm text-zinc-200">{o.titulo}</p>
+                  <p className="text-xs text-subtle">{o.fecha === hoy ? "hoy" : diaCorto(o.fecha)}</p>
+                </div>
+                {o.tipo !== "nota" && (
+                  <span className={cn("text-sm font-semibold tabular-nums", COLOR_TIPO[o.tipo].texto)}>
+                    {o.tipo === "ingreso" ? "+" : ""}
+                    {formatMonedaCompact(o.monto, o.moneda)}
+                  </span>
+                )}
+              </li>
+            ))}
           </ul>
         )}
       </section>

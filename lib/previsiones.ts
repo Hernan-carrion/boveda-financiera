@@ -1,17 +1,21 @@
 import { monthKey, type MonthKey } from "./historical";
+import { CATEGORIA_CAMBIO_DIVISA } from "./categorizer";
 import type {
+  Cuenta,
   DeudaTarjeta,
   Moneda,
   Prevision,
   Suscripcion,
   Tarjeta,
+  Transaccion,
   TipoPrevision,
 } from "./db";
 
 /**
  * Cálculo puro del calendario de previsiones: expande las previsiones (con sus
- * repeticiones) y las suscripciones activas a las fechas de un mes, las agrupa
- * por día y suma los totales. No toca IndexedDB ni la red.
+ * repeticiones), las suscripciones activas y los resúmenes de tarjeta a las
+ * fechas de un mes, las agrupa por día y suma los totales. No toca IndexedDB
+ * ni la red.
  *
  * Todas las fechas son strings "yyyy-MM-dd" y se arman a mano (sin `new Date`
  * con strings) para que la zona horaria nunca mueva un día.
@@ -31,6 +35,14 @@ export const ETIQUETA_TIPO: Record<TipoPrevision, string> = {
   nota: "Nota",
 };
 
+/** Todo lo que alimenta al calendario, leído de la base. */
+export interface DatosCalendario {
+  previsiones: Prevision[];
+  suscripciones: Suscripcion[];
+  tarjetas: Tarjeta[];
+  deudas: DeudaTarjeta[];
+}
+
 export interface Ocurrencia {
   /** Único dentro del mes: sirve de `key` en listas. */
   clave: string;
@@ -40,8 +52,8 @@ export interface Ocurrencia {
   monto: number;
   moneda: Moneda;
   nota?: string;
-  /** "suscripcion" = viene sola de Suscripciones, no se edita desde acá. */
-  origen: "manual" | "suscripcion";
+  /** "suscripcion" y "tarjeta" vienen solas de otras secciones y no se editan desde acá. */
+  origen: "manual" | "suscripcion" | "tarjeta";
   /** La previsión original (sólo si `origen` es "manual"), para editarla. */
   prevision?: Prevision;
   cumplida: boolean;
@@ -73,6 +85,11 @@ export const compararMes = (a: MonthKey, b: MonthKey) =>
   a.year * 12 + a.month - (b.year * 12 + b.month);
 
 const periodoDe = (key: MonthKey) => `${key.year}-${pad(key.month + 1)}`;
+
+const sumarMeses = (key: MonthKey, delta: number): MonthKey => {
+  const total = key.year * 12 + key.month + delta;
+  return { year: Math.floor(total / 12), month: ((total % 12) + 12) % 12 };
+};
 
 const ORDEN_TIPO: Record<TipoPrevision, number> = {
   ingreso: 0,
@@ -174,16 +191,54 @@ export function suscripcionesEnMes(
   return ordenar(out);
 }
 
-/** Une previsiones y suscripciones del mes en una sola lista ordenada. */
+/**
+ * Resúmenes de tarjeta: el período "yyyy-MM" de una deuda se paga en ESE mes,
+ * el día de vencimiento de la tarjeta (un 31 pasa al último día del mes). Si
+ * ya se pagó entero queda como cumplido; si no, vale lo que falta pagar.
+ */
+export function tarjetasEnMes(
+  tarjetas: Tarjeta[],
+  deudas: DeudaTarjeta[],
+  key: MonthKey,
+): Ocurrencia[] {
+  const periodo = periodoDe(key);
+  const out: Ocurrencia[] = [];
+  for (const t of tarjetas) {
+    if (t.id == null) continue;
+    const deuda = deudas.find((d) => d.tarjeta_id === t.id && d.periodo === periodo);
+    if (!deuda || !(deuda.monto_total > 0)) continue;
+
+    const pendiente = Math.max(0, deuda.monto_total - deuda.monto_pagado);
+    const fecha = fechaIso(
+      key.year,
+      key.month,
+      Math.min(Math.max(1, t.dia_vencimiento), diasEnMes(key.year, key.month)),
+    );
+    out.push({
+      clave: `t${t.id}-${fecha}`,
+      fecha,
+      tipo: "gasto",
+      titulo: `Resumen ${t.nombre}`,
+      monto: pendiente > 0 ? pendiente : deuda.monto_total,
+      moneda: t.moneda,
+      origen: "tarjeta",
+      cumplida: pendiente === 0,
+      repite: false,
+    });
+  }
+  return ordenar(out);
+}
+
+/** Une previsiones, suscripciones y resúmenes de tarjeta del mes en una sola lista ordenada. */
 export function ocurrenciasDelMes(
-  previsiones: Prevision[],
-  suscripciones: Suscripcion[],
+  datos: DatosCalendario,
   key: MonthKey,
   hoy: Date = new Date(),
 ): Ocurrencia[] {
   return ordenar([
-    ...previsionesEnMes(previsiones, key),
-    ...suscripcionesEnMes(suscripciones, key, hoy),
+    ...previsionesEnMes(datos.previsiones, key),
+    ...suscripcionesEnMes(datos.suscripciones, key, hoy),
+    ...tarjetasEnMes(datos.tarjetas, datos.deudas, key),
   ]);
 }
 
@@ -221,22 +276,110 @@ export function totalesDelMes(
   return out;
 }
 
+export interface ProyeccionSaldo {
+  /** Suma de los saldos de las cuentas de esa moneda hoy. */
+  saldoActual: number;
+  /** Lo que falta por entrar / salir / apartar hasta el fin del mes elegido. */
+  ingresos: number;
+  gastos: number;
+  ahorros: number;
+  /** saldoActual + ingresos − gastos (el ahorro sigue en la cuenta). */
+  saldoEstimado: number;
+  /** saldoEstimado − ahorros: lo que queda para gastar si se aparta todo lo previsto. */
+  disponible: number;
+}
+
 /**
- * Lo que ya está comprometido en cuotas de tarjeta para un período
- * ("yyyy-MM"), por moneda. Es el mismo cálculo que "Próximo mes a pagar" de
- * Tarjetas: no se asigna a un día porque no depende de una fecha de cobro.
+ * Cuánto tendrías en las cuentas al terminar `hasta` si se cumple todo lo que
+ * falta: suma, mes por mes desde el actual, lo previsto que todavía NO se
+ * marcó como cumplido (lo vencido sin tildar sigue contando, porque no se
+ * registró). Los meses anteriores al actual no tienen proyección.
  */
-export function cuotasTarjetasDelPeriodo(
-  deudas: DeudaTarjeta[],
-  tarjetas: Tarjeta[],
-  periodo: string,
-): Partial<Record<Moneda, number>> {
-  const out: Partial<Record<Moneda, number>> = {};
-  for (const t of tarjetas) {
-    if (t.id == null) continue;
-    const deuda = deudas.find((d) => d.tarjeta_id === t.id && d.periodo === periodo);
-    const pendiente = deuda ? Math.max(0, deuda.monto_total - deuda.monto_pagado) : 0;
-    if (pendiente > 0) out[t.moneda] = (out[t.moneda] ?? 0) + pendiente;
+export function proyectarSaldo(
+  datos: DatosCalendario,
+  cuentas: Cuenta[],
+  hasta: MonthKey,
+  hoy: Date = new Date(),
+): Partial<Record<Moneda, ProyeccionSaldo>> {
+  const actual = monthKey(hoy);
+  if (compararMes(hasta, actual) < 0) return {};
+
+  const out: Partial<Record<Moneda, ProyeccionSaldo>> = {};
+  for (const c of cuentas) {
+    const p = (out[c.moneda] ??= {
+      saldoActual: 0,
+      ingresos: 0,
+      gastos: 0,
+      ahorros: 0,
+      saldoEstimado: 0,
+      disponible: 0,
+    });
+    p.saldoActual += c.saldo || 0;
+  }
+
+  for (let i = 0; compararMes(sumarMeses(actual, i), hasta) <= 0; i++) {
+    for (const o of ocurrenciasDelMes(datos, sumarMeses(actual, i), hoy)) {
+      if (o.cumplida || o.tipo === "nota") continue;
+      const p = out[o.moneda];
+      if (!p) continue; // una moneda sin cuentas no tiene saldo sobre el cual proyectar
+      if (o.tipo === "ingreso") p.ingresos += o.monto;
+      else if (o.tipo === "gasto") p.gastos += o.monto;
+      else p.ahorros += o.monto;
+    }
+  }
+
+  for (const p of Object.values(out)) {
+    p.saldoEstimado = p.saldoActual + p.ingresos - p.gastos;
+    p.disponible = p.saldoEstimado - p.ahorros;
   }
   return out;
+}
+
+export interface RealDelMes {
+  gastos: number;
+  ingresos: number;
+}
+
+/**
+ * Lo que realmente pasó en el mes (movimientos cargados), para compararlo con
+ * lo previsto. Los cambios de divisa no cuentan: son plata que cambia de
+ * moneda, no un gasto ni un ingreso. El mes se toma en hora local.
+ */
+export function realDelMes(
+  transacciones: Transaccion[],
+  key: MonthKey,
+): Partial<Record<Moneda, RealDelMes>> {
+  const out: Partial<Record<Moneda, RealDelMes>> = {};
+  for (const t of transacciones) {
+    if (t.eliminado || t.categoria === CATEGORIA_CAMBIO_DIVISA) continue;
+    if (t.tipo !== "egreso" && t.tipo !== "ingreso") continue;
+    const d = new Date(t.fecha);
+    if (Number.isNaN(d.getTime())) continue;
+    if (d.getFullYear() !== key.year || d.getMonth() !== key.month) continue;
+    const r = (out[t.moneda] ??= { gastos: 0, ingresos: 0 });
+    if (t.tipo === "egreso") r.gastos += t.monto;
+    else r.ingresos += t.monto;
+  }
+  return out;
+}
+
+/** Lo previsto que todavía no se cumplió y cae en los próximos `dias` días (hoy incluido). */
+export function proximasOcurrencias(
+  datos: DatosCalendario,
+  dias: number,
+  hoy: Date = new Date(),
+): Ocurrencia[] {
+  const desde = fechaIso(hoy.getFullYear(), hoy.getMonth(), hoy.getDate());
+  const fin = new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate() + dias);
+  const hasta = fechaIso(fin.getFullYear(), fin.getMonth(), fin.getDate());
+
+  const out: Ocurrencia[] = [];
+  const primero = monthKey(hoy);
+  const ultimo = monthKey(fin);
+  for (let i = 0; compararMes(sumarMeses(primero, i), ultimo) <= 0; i++) {
+    for (const o of ocurrenciasDelMes(datos, sumarMeses(primero, i), hoy)) {
+      if (!o.cumplida && o.fecha >= desde && o.fecha <= hasta) out.push(o);
+    }
+  }
+  return ordenar(out);
 }

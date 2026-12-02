@@ -60,3 +60,58 @@ export async function marcarPrevisionCumplida(id: number, cumplida: boolean): Pr
 export async function borrarPrevision(id: number): Promise<void> {
   await bovedaDB.previsiones.update(id, { eliminado: true });
 }
+
+/**
+ * Convierte una previsión de gasto o ingreso en un movimiento real: lo anota
+ * en la cuenta elegida, ajusta su saldo y marca la previsión como cumplida.
+ * Si la previsión se repite no se marca (la repetición no se tilda por mes):
+ * cada llamada registra el movimiento de esa vez.
+ *
+ * Todo ocurre en una sola transacción, así un doble toque no registra dos
+ * veces: la segunda ve la previsión ya cumplida y falla.
+ */
+export async function registrarPrevisionComoMovimiento(
+  id: number,
+  cuenta_id: number,
+  monto?: number,
+): Promise<number> {
+  return bovedaDB.transaction(
+    "rw",
+    bovedaDB.previsiones,
+    bovedaDB.cuentas,
+    bovedaDB.transacciones,
+    async () => {
+      const p = await bovedaDB.previsiones.get(id);
+      if (!p || p.eliminado) throw new Error("La previsión ya no existe.");
+      if (p.tipo !== "gasto" && p.tipo !== "ingreso") {
+        throw new Error("Sólo un gasto o un ingreso se puede registrar como movimiento.");
+      }
+      if (p.repetir === "ninguna" && p.cumplida) throw new Error("Esta previsión ya está cumplida.");
+
+      const cuenta = await bovedaDB.cuentas.get(cuenta_id);
+      if (!cuenta || cuenta.id == null) throw new Error("Elegí una cuenta.");
+      if (cuenta.moneda !== p.moneda) {
+        throw new Error(`La cuenta es en ${cuenta.moneda} y la previsión en ${p.moneda}.`);
+      }
+
+      const importe = monto ?? p.monto;
+      if (!(Number.isFinite(importe) && importe > 0)) throw new Error("El monto tiene que ser mayor a 0.");
+
+      const tipo = p.tipo === "gasto" ? "egreso" : "ingreso";
+      await bovedaDB.cuentas.update(cuenta.id, {
+        saldo: cuenta.saldo + (tipo === "egreso" ? -importe : importe),
+      });
+      const transaccionId = await bovedaDB.transacciones.add({
+        cuenta_id: cuenta.id,
+        tipo,
+        monto: importe,
+        moneda: p.moneda,
+        categoria: "Sin categoría",
+        descripcion: p.titulo,
+        fecha: new Date().toISOString(),
+      });
+      if (p.repetir === "ninguna") await bovedaDB.previsiones.update(id, { cumplida: true });
+      return Number(transaccionId);
+    },
+  );
+}

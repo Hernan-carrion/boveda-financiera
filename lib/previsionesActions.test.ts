@@ -7,6 +7,7 @@ import {
   borrarPrevision,
   crearPrevision,
   marcarPrevisionCumplida,
+  registrarPrevisionComoMovimiento,
   type DatosPrevision,
 } from "./previsionesActions";
 import { vaciarLocalStorage } from "./test-support/entorno";
@@ -80,5 +81,65 @@ describe("editar, cumplir y borrar", () => {
     await borrarPrevision(id);
     assert.equal((await bovedaDB.previsiones.get(id))?.eliminado, true);
     assert.equal(await bovedaDB.previsiones.count(), 1);
+  });
+});
+
+describe("registrarPrevisionComoMovimiento", () => {
+  const saldo = async (id: number) => (await bovedaDB.cuentas.get(id))?.saldo;
+
+  test("un gasto resta de la cuenta, crea el movimiento y queda cumplida", async () => {
+    await bovedaDB.cuentas.update(2, { saldo: 100000 });
+    const id = await crearPrevision(base);
+    const tx = await registrarPrevisionComoMovimiento(id, 2);
+
+    assert.equal(await saldo(2), 55000);
+    const t = await bovedaDB.transacciones.get(tx);
+    assert.deepEqual([t?.tipo, t?.monto, t?.descripcion, t?.cuenta_id], ["egreso", 45000, "Seguro del auto", 2]);
+    assert.equal((await bovedaDB.previsiones.get(id))?.cumplida, true);
+  });
+
+  test("un ingreso suma, y se puede registrar con otro monto del previsto", async () => {
+    await bovedaDB.cuentas.update(2, { saldo: 1000 });
+    const id = await crearPrevision({ ...base, tipo: "ingreso", titulo: "Aguinaldo", monto: 150000 });
+    await registrarPrevisionComoMovimiento(id, 2, 140000);
+    assert.equal(await saldo(2), 141000);
+  });
+
+  test("un doble toque no registra dos veces", async () => {
+    await bovedaDB.cuentas.update(2, { saldo: 100000 });
+    const id = await crearPrevision(base);
+    const resultados = await Promise.allSettled([
+      registrarPrevisionComoMovimiento(id, 2),
+      registrarPrevisionComoMovimiento(id, 2),
+    ]);
+    assert.equal(resultados.filter((r) => r.status === "fulfilled").length, 1);
+    assert.equal(await saldo(2), 55000);
+    assert.equal(await bovedaDB.transacciones.count(), 1);
+  });
+
+  test("una previsión que se repite no se marca cumplida y se puede registrar de nuevo", async () => {
+    await bovedaDB.cuentas.update(2, { saldo: 100000 });
+    const id = await crearPrevision({ ...base, repetir: "mensual" });
+    await registrarPrevisionComoMovimiento(id, 2);
+    await registrarPrevisionComoMovimiento(id, 2);
+    assert.equal(await saldo(2), 10000);
+    assert.notEqual((await bovedaDB.previsiones.get(id))?.cumplida, true);
+  });
+
+  test("rechaza ahorros y notas, cuentas de otra moneda, eliminadas y cuentas inexistentes sin tocar nada", async () => {
+    await bovedaDB.cuentas.update(2, { saldo: 100000 });
+    const ahorro = await crearPrevision({ ...base, tipo: "ahorro" });
+    const nota = await crearPrevision({ ...base, tipo: "nota" });
+    const usd = await crearPrevision({ ...base, moneda: "USD" });
+    const borrada = await crearPrevision(base);
+    await borrarPrevision(borrada);
+
+    await assert.rejects(registrarPrevisionComoMovimiento(ahorro, 2), /gasto o un ingreso/);
+    await assert.rejects(registrarPrevisionComoMovimiento(nota, 2), /gasto o un ingreso/);
+    await assert.rejects(registrarPrevisionComoMovimiento(usd, 2), /ARS.*USD/);
+    await assert.rejects(registrarPrevisionComoMovimiento(borrada, 2), /ya no existe/);
+    await assert.rejects(registrarPrevisionComoMovimiento(usd, 999), /cuenta/i);
+    assert.equal(await saldo(2), 100000);
+    assert.equal(await bovedaDB.transacciones.count(), 0);
   });
 });

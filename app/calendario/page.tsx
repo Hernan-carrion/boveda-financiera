@@ -9,10 +9,13 @@ import { formatMonthLabel, monthKey } from "@/lib/historical";
 import { mesVecino } from "@/lib/sueldo";
 import {
   agruparPorDia,
-  cuotasTarjetasDelPeriodo,
+  compararMes,
   fechaIso,
   ocurrenciasDelMes,
+  proyectarSaldo,
+  realDelMes,
   totalesDelMes,
+  type DatosCalendario,
   type Ocurrencia,
 } from "@/lib/previsiones";
 import { crearPrevision, marcarPrevisionCumplida } from "@/lib/previsionesActions";
@@ -22,6 +25,7 @@ import CalendarioMes from "@/components/CalendarioMes";
 import EditarPrevisionModal from "@/components/EditarPrevisionModal";
 import FilaOcurrencia from "@/components/FilaOcurrencia";
 import PrevisionForm from "@/components/PrevisionForm";
+import { PrevistoVsReal, SaldoEstimado } from "@/components/ProyeccionCalendario";
 
 const MONEDAS: Moneda[] = ["ARS", "USD"];
 
@@ -45,16 +49,30 @@ export default function CalendarioPage() {
   const suscripciones = useLiveQuery(() => bovedaDB.suscripciones.toArray(), []);
   const tarjetas = useLiveQuery(() => bovedaDB.tarjetas.toArray(), []);
   const deudas = useLiveQuery(() => bovedaDB.deudas_tarjetas.toArray(), []);
+  const cuentas = useLiveQuery(() => bovedaDB.cuentas.toArray(), []);
+  const transacciones = useLiveQuery(() => bovedaDB.transacciones.toArray(), []);
 
   const hoy = hoyIso();
   const cargando = previsiones === undefined || suscripciones === undefined;
 
-  const ocurrencias = useMemo(
-    () => ocurrenciasDelMes(previsiones ?? [], suscripciones ?? [], mes),
-    [previsiones, suscripciones, mes],
+  const datos = useMemo<DatosCalendario>(
+    () => ({
+      previsiones: previsiones ?? [],
+      suscripciones: suscripciones ?? [],
+      tarjetas: tarjetas ?? [],
+      deudas: deudas ?? [],
+    }),
+    [previsiones, suscripciones, tarjetas, deudas],
   );
+
+  const ocurrencias = useMemo(() => ocurrenciasDelMes(datos, mes), [datos, mes]);
   const porDia = useMemo(() => agruparPorDia(ocurrencias), [ocurrencias]);
   const totales = useMemo(() => totalesDelMes(ocurrencias), [ocurrencias]);
+  const proyeccion = useMemo(
+    () => proyectarSaldo(datos, cuentas ?? [], mes),
+    [datos, cuentas, mes],
+  );
+  const real = useMemo(() => realDelMes(transacciones ?? [], mes), [transacciones, mes]);
 
   const prefijo = `${mes.year}-${String(mes.month + 1).padStart(2, "0")}`;
   // Día mostrado: el elegido si pertenece al mes que se ve; si no, hoy (si cae acá) o el 1.
@@ -62,13 +80,10 @@ export default function CalendarioPage() {
     elegido && elegido.startsWith(prefijo) ? elegido : hoy.startsWith(prefijo) ? hoy : `${prefijo}-01`;
   const delDia = porDia.get(seleccionado) ?? [];
 
-  const cuotas = useMemo(
-    () => cuotasTarjetasDelPeriodo(deudas ?? [], tarjetas ?? [], prefijo),
-    [deudas, tarjetas, prefijo],
-  );
-
   const monedasConDatos = MONEDAS.filter((m) => totales[m]);
   const monedasAMostrar: Moneda[] = monedasConDatos.length > 0 ? monedasConDatos : ["ARS"];
+  const mesYaEmpezo = compararMes(mes, monthKey()) <= 0;
+  const etiquetaMes = formatMonthLabel(mes).toLowerCase();
 
   const abrir = (o: Ocurrencia) => {
     if (o.prevision) setEditando(o.prevision);
@@ -93,41 +108,36 @@ export default function CalendarioPage() {
 
       <section>
         <p className="mb-4 text-sm text-muted">
-          Son sólo previsiones: no mueven plata ni tocan tus saldos. Las suscripciones activas
-          aparecen solas como gastos.
+          Son sólo previsiones: no mueven plata ni tocan tus saldos hasta que las registrás como
+          movimiento. Las suscripciones activas y los resúmenes de tarjeta aparecen solos como gastos.
         </p>
-        {monedasAMostrar.map((moneda) => {
-          const t = totales[moneda] ?? { gastos: 0, ahorros: 0, ingresos: 0, libre: 0 };
-          const tarjetas4 = [
-            { titulo: "Ingresos previstos", valor: t.ingresos, clase: "text-emerald-400" },
-            { titulo: "Gastos previstos", valor: t.gastos, clase: "text-red-400" },
-            { titulo: "Ahorro previsto", valor: t.ahorros, clase: "text-sky-400" },
-            { titulo: "Te queda libre", valor: t.libre, clase: t.libre < 0 ? "text-red-400" : "text-zinc-50" },
-          ];
-          return (
-            <div key={moneda} className="mb-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
-              {tarjetas4.map((c) => (
-                <Card key={c.titulo} className="p-4">
-                  <p className="text-xs uppercase tracking-wide text-subtle">
-                    {c.titulo} · {moneda}
-                  </p>
-                  <p className={cn("mt-1 text-xl font-semibold tabular-nums", c.clase)}>
-                    {formatMonedaCompact(c.valor, moneda)}
-                  </p>
-                </Card>
-              ))}
-            </div>
-          );
-        })}
-        {MONEDAS.some((m) => cuotas[m]) && (
-          <p className="text-xs text-subtle">
-            Además hay{" "}
-            {MONEDAS.filter((m) => cuotas[m])
-              .map((m) => formatMonedaCompact(cuotas[m] ?? 0, m))
-              .join(" y ")}{" "}
-            ya comprometidos en cuotas de tarjeta para {prefijo} (no están sumados arriba).
-          </p>
-        )}
+        <SaldoEstimado proyeccion={proyeccion} etiquetaMes={etiquetaMes} />
+        <div className="mt-3">
+          {monedasAMostrar.map((moneda) => {
+            const t = totales[moneda] ?? { gastos: 0, ahorros: 0, ingresos: 0, libre: 0 };
+            const tarjetas4 = [
+              { titulo: "Ingresos previstos", valor: t.ingresos, clase: "text-emerald-400" },
+              { titulo: "Gastos previstos", valor: t.gastos, clase: "text-red-400" },
+              { titulo: "Ahorro previsto", valor: t.ahorros, clase: "text-sky-400" },
+              { titulo: "Te queda libre", valor: t.libre, clase: t.libre < 0 ? "text-red-400" : "text-zinc-50" },
+            ];
+            return (
+              <div key={moneda} className="mb-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
+                {tarjetas4.map((c) => (
+                  <Card key={c.titulo} className="p-4">
+                    <p className="text-xs uppercase tracking-wide text-subtle">
+                      {c.titulo} · {moneda}
+                    </p>
+                    <p className={cn("mt-1 text-xl font-semibold tabular-nums", c.clase)}>
+                      {formatMonedaCompact(c.valor, moneda)}
+                    </p>
+                  </Card>
+                ))}
+              </div>
+            );
+          })}
+        </div>
+        {mesYaEmpezo && <PrevistoVsReal previsto={totales} real={real} />}
       </section>
 
       <section>
@@ -179,7 +189,7 @@ export default function CalendarioPage() {
       </section>
 
       <section>
-        <SectionTitle>{`Todo ${formatMonthLabel(mes).toLowerCase()} (${ocurrencias.length})`}</SectionTitle>
+        <SectionTitle>{`Todo ${etiquetaMes} (${ocurrencias.length})`}</SectionTitle>
         {cargando ? (
           <LoadingState />
         ) : ocurrencias.length === 0 ? (

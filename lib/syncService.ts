@@ -101,6 +101,20 @@ function guardarBases(bases: Bases): void {
   }
 }
 
+/**
+ * Olvida los saldos base de este dispositivo. Se usa después de restaurar un
+ * respaldo: sin punto en común conocido, la sync decide por fecha y no suma
+ * la diferencia del respaldo encima del saldo de la nube.
+ */
+export function olvidarSaldosBase(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(BASE_KEY);
+  } catch {
+    /* almacenamiento no disponible */
+  }
+}
+
 /* ------------------------------- Lectura ------------------------------ */
 
 /** Lee una tabla entera de la nube, paginando (PostgREST corta en 1000 filas). */

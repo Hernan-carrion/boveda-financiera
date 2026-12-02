@@ -15,12 +15,8 @@ import {
   BellOff,
 } from "lucide-react";
 import { bovedaDB, type Moneda, type TipoCuenta } from "@/lib/db";
-import {
-  exportarJSON,
-  importarJSON,
-  reiniciarMovimientos,
-  type BackupBoveda,
-} from "@/lib/actions";
+import { reiniciarMovimientos } from "@/lib/actions";
+import { exportarJSON, importarJSON } from "@/lib/backup";
 import { pushToCloud, pullFromCloud } from "@/lib/syncService";
 import { supabaseEnabled } from "@/lib/supabase";
 import { activarPush, desactivarPush, estadoPush, pushSupported, type EstadoPush } from "@/lib/push";
@@ -62,7 +58,7 @@ export default function ConfiguracionPage() {
     if (!file) return;
     try {
       const texto = await file.text();
-      const backup = JSON.parse(texto) as BackupBoveda;
+      const backup: unknown = JSON.parse(texto);
       await importarJSON(backup);
       setMsg("Backup importado ✓ — recargando…");
       setTimeout(() => window.location.reload(), 800);
@@ -107,7 +103,8 @@ export default function ConfiguracionPage() {
           <p className="text-sm text-zinc-400">
             Todo vive en este dispositivo (IndexedDB). Exportá un JSON para
             respaldar o mover tus datos; al importar se <strong>sobrescribe</strong>{" "}
-            todo lo actual.
+            lo actual de cada tabla que traiga el archivo (si la sincronización
+            está activada, lo más nuevo de la nube vuelve a bajarse solo).
           </p>
           <div className="flex flex-wrap gap-2">
             <button onClick={handleExport} className={btnCls}>

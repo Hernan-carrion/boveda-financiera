@@ -2,19 +2,38 @@
 
 import { useMemo, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { Flame, Plus, X } from "lucide-react";
+import { CircleDot, Flame, LayoutGrid, Plus, X } from "lucide-react";
 import { bovedaDB } from "@/lib/db";
 import { crearHabito, borrarHabito, marcarHabito } from "@/lib/actions";
 import { monthKey, formatMonthLabel, type MonthKey } from "@/lib/historical";
-import { diasDelMes, calcularRacha, mesVecino } from "@/lib/habitos";
+import {
+  calcularRacha,
+  diaCerrado,
+  diasDelMes,
+  estadoCelda,
+  fechaISOLocal,
+  inicioHabito,
+  mesVecino,
+  type EstadoCelda,
+} from "@/lib/habitos";
 import { cn } from "@/lib/utils";
 import RuedaHabitos from "@/components/RuedaHabitos";
+import TrackerHabitos from "@/components/TrackerHabitos";
+import { useAhora } from "@/components/useAhora";
 import { Card, SectionTitle, Field, EmptyState, inputCls, btnCls, PageHeader, MonthStepper, LoadingState } from "@/components/ui";
 
-const COLORES_HABITO = ["#a78bfa", "#34d399", "#38bdf8", "#fbbf24", "#f87171", "#fb923c"];
+// Sin rojo: el rojo está reservado para los días incompletos.
+const COLORES_HABITO = ["#a78bfa", "#34d399", "#38bdf8", "#fbbf24", "#f472b6", "#fb923c"];
+
+type Vista = "grilla" | "rueda";
 
 export default function HabitosPage() {
   const [mes, setMes] = useState<MonthKey>(() => monthKey());
+  const [vista, setVista] = useState<Vista>("grilla");
+  const ahora = useAhora();
+  const hoy = fechaISOLocal(ahora);
+  const cerrado = diaCerrado(ahora);
+
   const habitos = useLiveQuery(
     () => bovedaDB.habitos.filter((h) => !h.eliminado && h.activo).toArray(),
     [],
@@ -23,18 +42,40 @@ export default function HabitosPage() {
 
   const celdas = diasDelMes(mes);
 
-  const mapaPorHabito = useMemo(() => {
-    const out = new Map<number, Map<string, boolean>>();
+  /** habito_id -> fechas marcadas como hechas. */
+  const hechasPorHabito = useMemo(() => {
+    const out = new Map<number, Set<string>>();
     for (const r of registros ?? []) {
-      if (!out.has(r.habito_id)) out.set(r.habito_id, new Map());
-      out.get(r.habito_id)!.set(r.fecha, r.hecho);
+      if (!r.hecho) continue;
+      if (!out.has(r.habito_id)) out.set(r.habito_id, new Set());
+      out.get(r.habito_id)!.add(r.fecha);
     }
     return out;
   }, [registros]);
 
+  /** habito_id -> primer día en que el hábito "cuenta" (ver `inicioHabito`). */
+  const iniciosPorHabito = useMemo(() => {
+    const out = new Map<number, string>();
+    for (const h of habitos ?? []) {
+      if (h.id != null) out.set(h.id, inicioHabito(h, hechasPorHabito.get(h.id) ?? [], hoy));
+    }
+    return out;
+  }, [habitos, hechasPorHabito, hoy]);
+
+  function estadoDe(habitoId: number, fecha: string): EstadoCelda {
+    return estadoCelda({
+      fecha,
+      hecho: hechasPorHabito.get(habitoId)?.has(fecha) ?? false,
+      inicio: iniciosPorHabito.get(habitoId) ?? hoy,
+      hoy,
+      cerrado,
+    });
+  }
+
   async function tocar(habitoId: number, fecha: string) {
-    const actual = mapaPorHabito.get(habitoId)?.get(fecha) ?? false;
-    await marcarHabito(habitoId, fecha, !actual);
+    const hecho = hechasPorHabito.get(habitoId)?.has(fecha) ?? false;
+    if (!hecho && fecha > hoy) return; // un día que todavía no llegó no se puede adelantar
+    await marcarHabito(habitoId, fecha, !hecho);
   }
 
   async function eliminar(id: number, nombre: string) {
@@ -42,17 +83,22 @@ export default function HabitosPage() {
     await borrarHabito(id);
   }
 
+  const cargando = habitos === undefined || registros === undefined;
+
   return (
     <div className="flex flex-col gap-8">
       <PageHeader
         href="/habitos"
-        description="Marcá cada día y seguí tus rachas mes a mes."
+        description="Marcá cada día con un click. Si a las 23:58 no marcaste nada, queda en rojo."
         actions={
-          <MonthStepper
-            label={formatMonthLabel(mes)}
-            onPrev={() => setMes((m) => mesVecino(m, -1))}
-            onNext={() => setMes((m) => mesVecino(m, 1))}
-          />
+          <>
+            <SelectorVista vista={vista} onCambiar={setVista} />
+            <MonthStepper
+              label={formatMonthLabel(mes)}
+              onPrev={() => setMes((m) => mesVecino(m, -1))}
+              onNext={() => setMes((m) => mesVecino(m, 1))}
+            />
+          </>
         }
       />
       <section>
@@ -61,29 +107,37 @@ export default function HabitosPage() {
       </section>
 
       <section>
-        {habitos === undefined ? (
+        {cargando ? (
           <LoadingState />
         ) : habitos.length === 0 ? (
           <EmptyState>Todavía no creaste hábitos.</EmptyState>
         ) : (
           <>
-            <Card>
-              <RuedaHabitos
+            {vista === "grilla" ? (
+              <TrackerHabitos
                 habitos={habitos}
                 celdas={celdas}
-                mapaPorHabito={mapaPorHabito}
+                hoy={hoy}
+                estadoDe={estadoDe}
                 onTocar={tocar}
               />
-            </Card>
+            ) : (
+              <Card>
+                <RuedaHabitos
+                  habitos={habitos}
+                  celdas={celdas}
+                  estadoDe={estadoDe}
+                  onTocar={tocar}
+                />
+              </Card>
+            )}
 
             <div className="mt-3 flex flex-col gap-2">
               {habitos.map((h) => {
-                const fechasHechas = new Set(
-                  (registros ?? [])
-                    .filter((r) => r.habito_id === h.id && r.hecho)
-                    .map((r) => r.fecha),
+                const racha = calcularRacha(
+                  hechasPorHabito.get(h.id ?? -1) ?? new Set<string>(),
+                  ahora,
                 );
-                const racha = calcularRacha(fechasHechas);
                 return (
                   <div
                     key={h.id}
@@ -115,6 +169,44 @@ export default function HabitosPage() {
           </>
         )}
       </section>
+    </div>
+  );
+}
+
+function SelectorVista({
+  vista,
+  onCambiar,
+}: {
+  vista: Vista;
+  onCambiar: (v: Vista) => void;
+}) {
+  const opciones: { valor: Vista; etiqueta: string; Icono: typeof LayoutGrid }[] = [
+    { valor: "grilla", etiqueta: "Grilla", Icono: LayoutGrid },
+    { valor: "rueda", etiqueta: "Rueda", Icono: CircleDot },
+  ];
+  return (
+    <div
+      role="group"
+      aria-label="Vista del tracker"
+      className="inline-flex items-center gap-1 rounded-full border border-line bg-surface p-1"
+    >
+      {opciones.map(({ valor, etiqueta, Icono }) => (
+        <button
+          key={valor}
+          type="button"
+          aria-pressed={vista === valor}
+          onClick={() => onCambiar(valor)}
+          className={cn(
+            "flex h-10 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium transition-colors duration-150",
+            vista === valor
+              ? "bg-violet-500/15 text-violet-200"
+              : "text-muted hover:bg-white/10 hover:text-zinc-100",
+          )}
+        >
+          <Icono size={15} aria-hidden />
+          {etiqueta}
+        </button>
+      ))}
     </div>
   );
 }

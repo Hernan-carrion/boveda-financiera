@@ -29,9 +29,12 @@ export const supabaseEnabled = Boolean(url && anonKey);
 export const supabase: SupabaseClient | null = supabaseEnabled
   ? createClient(url as string, anonKey as string, {
       auth: {
-        // Uso anónimo (anon key). No hay flujo de login en la app.
-        persistSession: false,
-        autoRefreshToken: false,
+        // Sesión de la cuenta de Supabase (ver lib/sesion.ts): el navegador
+        // conserva el token y lo renueva solo. Sin sesión el cliente actúa
+        // como anónimo, y la nube puede estar cerrada a anónimos.
+        persistSession: true,
+        autoRefreshToken: true,
+        detectSessionInUrl: false,
       },
     })
   : null;

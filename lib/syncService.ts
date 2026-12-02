@@ -94,6 +94,16 @@ export function __usarSupabaseDePrueba(cliente: unknown): void {
   supabase = cliente as typeof supabaseReal;
 }
 
+/** Hay una sesión de Supabase Auth iniciada en este dispositivo. */
+async function haySesion(): Promise<boolean> {
+  try {
+    const r = await supabase?.auth?.getSession();
+    return !!r?.data?.session;
+  } catch {
+    return false;
+  }
+}
+
 export interface SyncResult {
   ok: boolean;
   message: string;
@@ -274,6 +284,7 @@ export async function pushToCloud(): Promise<SyncResult> {
   const errores: string[] = [];
   const resultado = { conflictos: 0 };
   const bases = leerBases();
+  const conSesion = await haySesion();
   const now = new Date().toISOString();
 
   for (const tabla of TABLAS) {
@@ -306,7 +317,7 @@ export async function pushToCloud(): Promise<SyncResult> {
       porTabla[tabla] = subidas.length;
       if (falla) throw new Error(falla);
     } catch (err) {
-      errores.push(pistaError(err));
+      errores.push(pistaError(err, conSesion));
     }
   }
   guardarBases(bases);
@@ -329,8 +340,11 @@ export async function pushToCloud(): Promise<SyncResult> {
 }
 
 /** Traduce errores frecuentes a algo accionable. */
-function pistaError(err: unknown): string {
+function pistaError(err: unknown, conSesion = true): string {
   const msg = err instanceof Error ? err.message : String(err);
+  if (!conSesion && /row-level security|permission denied|jwt|not authorized|unauthorized/i.test(msg)) {
+    return `${msg} — Iniciá sesión en Configuración → Sincronización: la nube sólo acepta tu cuenta.`;
+  }
   if (/row-level security/i.test(msg)) {
     return `${msg} — Falta correr el bloque de políticas RLS de supabase_sync_schema.sql en el SQL Editor de Supabase.`;
   }
@@ -458,10 +472,13 @@ export async function pullFromCloud(
   const errores: string[] = [];
   const resultado = { conflictos: 0 };
   const bases = leerBases();
+  const conSesion = await haySesion();
+  let nubeVacia = true;
 
   for (const tabla of TABLAS) {
     try {
       const nube = await leerNube(tabla, "*");
+      if (nube.length > 0) nubeVacia = false;
       if (nube.length === 0) {
         porTabla[tabla] = 0;
         continue;
@@ -494,12 +511,22 @@ export async function pullFromCloud(
         );
       }
     } catch (err) {
-      errores.push(pistaError(err));
+      errores.push(pistaError(err, conSesion));
     }
   }
   guardarBases(bases);
 
   if (errores.length === 0) {
+    if (!conSesion && nubeVacia) {
+      // Con la nube cerrada a anónimos las lecturas vuelven vacías, sin error.
+      return {
+        ok: true,
+        message:
+          "La nube no devolvió ningún dato. Si ya la cerraste a usuarios anónimos, iniciá sesión en Configuración → Sincronización.",
+        porTabla,
+        conflictos: resultado.conflictos,
+      };
+    }
     return {
       ok: true,
       message: "Sincronizado correctamente (descarga desde la nube).",

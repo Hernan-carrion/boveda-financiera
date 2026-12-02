@@ -12,6 +12,11 @@ export class NubeFalsa {
   private unicas = new Map<string, string[][]>();
   readonly upserts: { tabla: string; ids: number[] }[] = [];
   falloDeRed = false;
+  /** Hay una sesión iniciada (los tests de "sin sesión" la apagan). */
+  sesion = true;
+  auth = {
+    getSession: async () => ({ data: { session: this.sesion ? { user: {} } : null } }),
+  };
 
   sembrar(tabla: string, filas: Fila[]): void {
     for (const f of filas) this.tabla(tabla).set(f.id, { ...f });

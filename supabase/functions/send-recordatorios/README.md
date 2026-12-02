@@ -19,7 +19,7 @@ Elegí una de las dos formas. La del Dashboard no requiere instalar nada.
    - `VAPID_PRIVATE_KEY`: la clave privada que te pasé por chat (NUNCA la pegues acá en este archivo ni la subas al repo — este repo es público, y esa clave tiene que quedar solo como secret de Supabase).
    - `VAPID_CONTACT_EMAIL`: tu email (el que quieras que vaya como contacto del VAPID, es un requisito del estándar Web Push — nunca se muestra a nadie, solo lo usan los servidores push de Chrome/Firefox si necesitan contactarte por abuso).
 
-   (`SUPABASE_URL` y `SUPABASE_ANON_KEY` ya los inyecta Supabase automáticamente, no hace falta cargarlos.)
+   (`SUPABASE_URL` y `SUPABASE_SERVICE_ROLE_KEY` ya los inyecta Supabase automáticamente, no hace falta cargarlos. La función usa la service role key porque las tablas sólo aceptan usuarios autenticados.)
 
 ## Opción B — Supabase CLI
 

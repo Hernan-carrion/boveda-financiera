@@ -263,17 +263,26 @@ create table if not exists public.push_subscriptions (
 -- ============================================================================
 --  SEGURIDAD (RLS) — REQUERIDO para que el sync pueda escribir
 -- ----------------------------------------------------------------------------
---  ⚠️  Estas políticas permiten leer y ESCRIBIR con la `anon key`. Cualquiera
---  que tenga la URL del proyecto puede modificar estas tablas. Es aceptable
---  para uso personal (sincronizar tu compu y tu celu). Para multiusuario real,
---  agregá Supabase Auth + una columna `user_id` y filtrá por `auth.uid()`.
+--  Estas políticas dan acceso SÓLO a usuarios autenticados (tu cuenta de
+--  Supabase Auth). La `anon key` es pública —viaja dentro de la app y el
+--  repo es público—: con ella sola no se puede leer ni escribir nada.
+--
+--  Antes de correr este bloque:
+--    1. Authentication → Sign In / Providers → desactivá "Allow new users to
+--       sign up", así tu usuario es el único que puede existir.
+--    2. Creá tu usuario en Authentication → Users e iniciá sesión en la app
+--       (Configuración → Sincronización) en CADA dispositivo: los que no
+--       tengan sesión dejan de sincronizar (la app local sigue andando).
+--    3. Redeployá la Edge Function send-recordatorios con su index.ts actual:
+--       usa la service role key, que no pasa por RLS. Con el código viejo
+--       (anon key) las notificaciones dejan de llegar.
 --
 --  Este bloque es idempotente: podés correrlo las veces que quieras.
 -- ----------------------------------------------------------------------------
 do $$
 declare
   t text;
-  roles constant text := 'anon, authenticated';
+  roles constant text := 'authenticated';
 begin
   foreach t in array array['cuentas','transacciones','tarjetas',
                            'deudas_tarjetas','inversiones','prestamos',

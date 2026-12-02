@@ -7,16 +7,20 @@
 // manda una notificación push real a todos los dispositivos suscriptos.
 //
 // No requiere ninguna secret nueva además de las que Supabase ya inyecta
-// automáticamente (SUPABASE_URL, SUPABASE_ANON_KEY) — sólo hay que setear
-// VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY y VAPID_CONTACT_EMAIL. Ver README.md
-// en esta misma carpeta para los pasos de deploy.
+// automáticamente (SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY) — sólo hay que
+// setear VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY y VAPID_CONTACT_EMAIL. Ver
+// README.md en esta misma carpeta para los pasos de deploy.
+//
+// Usa la service role key (sólo existe del lado del servidor, nunca viaja a
+// la app) porque las tablas están cerradas a la anon key pública: sólo
+// aceptan usuarios autenticados, y esta función no es un usuario.
 
 import { createClient } from "npm:@supabase/supabase-js@2";
 import webpush from "npm:web-push@3";
 import { addMonths, addYears, differenceInCalendarDays, parseISO } from "npm:date-fns@4";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
-const SUPABASE_ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY")!;
+const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const VAPID_PUBLIC_KEY = Deno.env.get("VAPID_PUBLIC_KEY")!;
 const VAPID_PRIVATE_KEY = Deno.env.get("VAPID_PRIVATE_KEY")!;
 const VAPID_CONTACT_EMAIL = Deno.env.get("VAPID_CONTACT_EMAIL")!;
@@ -78,7 +82,9 @@ function avanzarSiVencida(fecha: string, repetir: Recordatorio["repetir"], hoyIS
 }
 
 Deno.serve(async () => {
-  const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+  const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
+    auth: { persistSession: false },
+  });
   const hoyISO = hoyArgentinaISO();
 
   const { data: recordatorios, error: errRec } = await supabase

@@ -340,6 +340,58 @@ describe("previsiones (calendario)", () => {
   });
 });
 
+describe("sesión con la nube (la nube cerrada a usuarios anónimos)", () => {
+  const RLS = 'new row violates row-level security policy for table "transacciones"';
+
+  test("sin sesión, un rechazo de la nube pide iniciar sesión en vez de mandar a correr el SQL", async () => {
+    nube.sesion = false;
+    nube.rechazarSi(() => RLS);
+    await bovedaDB.transacciones.add({ ...gasto(100) });
+
+    const r = await pushToCloud();
+    assert.equal(r.ok, false);
+    assert.match(r.detail ?? "", /Iniciá sesión/);
+    assert.doesNotMatch(r.detail ?? "", /schema\.sql/);
+    assert.equal(await bovedaDB.transacciones.count(), 1, "lo local no se toca");
+  });
+
+  test("con sesión, el mismo rechazo sí apunta al SQL de políticas", async () => {
+    nube.rechazarSi(() => RLS);
+    await bovedaDB.transacciones.add({ ...gasto(100) });
+
+    const r = await pushToCloud();
+    assert.equal(r.ok, false);
+    assert.match(r.detail ?? "", /supabase_sync_schema\.sql/);
+    assert.doesNotMatch(r.detail ?? "", /Iniciá sesión/);
+  });
+
+  test("sin sesión, bajar de una nube que devuelve todo vacío avisa y no toca lo local", async () => {
+    nube.sesion = false;
+    await bovedaDB.transacciones.add({ ...gasto(100) });
+
+    const r = await pullFromCloud();
+    assert.ok(r.ok);
+    assert.match(r.message, /iniciá sesión/i);
+    assert.equal(await bovedaDB.transacciones.count(), 1);
+    assert.equal((await bovedaDB.cuentas.count()), 3);
+  });
+
+  test("con sesión y la nube vacía el mensaje es el de siempre", async () => {
+    const r = await pullFromCloud();
+    assert.ok(r.ok);
+    assert.doesNotMatch(r.message, /iniciá sesión/i);
+  });
+
+  test("sin sesión pero con datos en la nube (todavía abierta) se sincroniza normal", async () => {
+    nube.sesion = false;
+    nube.sembrar("transacciones", [{ id: 30, descripcion: "x", last_updated: "2026-10-13T10:00:00.000Z" }]);
+    const r = await pullFromCloud();
+    assert.ok(r.ok);
+    assert.doesNotMatch(r.message, /iniciá sesión/i);
+    assert.ok(await bovedaDB.transacciones.get(30));
+  });
+});
+
 describe("claves naturales (el mismo dato cargado en dos dispositivos)", () => {
   const dia = (id: number, fecha: string, last_updated: string, turno = "completo") => ({
     id,

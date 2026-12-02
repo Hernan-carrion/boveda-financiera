@@ -19,6 +19,7 @@ import { reiniciarMovimientos } from "@/lib/actions";
 import { exportarJSON, importarJSON } from "@/lib/backup";
 import { pushToCloud, pullFromCloud } from "@/lib/syncService";
 import { supabaseEnabled } from "@/lib/supabase";
+import CuentaNube from "@/components/CuentaNube";
 import { activarPush, desactivarPush, estadoPush, pushSupported, type EstadoPush } from "@/lib/push";
 import {
   getCotizacionUSD,
@@ -380,6 +381,7 @@ function CloudSyncSection() {
     <section>
       <SectionTitle>Sincronización en la Nube (Supabase)</SectionTitle>
       <Card className="flex flex-col gap-3">
+        {supabaseEnabled && <CuentaNube />}
         {!supabaseEnabled && (
           <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2 text-xs text-amber-300">
             Supabase no está configurado. Agregá{" "}

@@ -22,6 +22,7 @@ import { getSaludFinanciera } from "@/lib/metrics";
 import { formatMoneda, formatMonedaCompact, formatFecha, cn, periodoActual } from "@/lib/utils";
 import QuickInput from "@/components/QuickInput";
 import CobrarSueldoButton from "@/components/CobrarSueldoButton";
+import ControlDelMes from "@/components/ControlDelMes";
 import EditarMovimientoModal from "@/components/EditarMovimientoModal";
 import { ProgressBar, CircleProgress } from "@/components/ProgressBar";
 import { Card, SectionTitle, EmptyState, inlineLinkCls } from "@/components/ui";
@@ -226,6 +227,8 @@ export default function DashboardPage() {
           </Card>
         )}
       </div>
+
+      <ControlDelMes />
 
       {/* Salud financiera — regla 50/30/20 */}
       <motion.section custom={1.5} initial="hidden" animate="show" variants={fadeUp}>

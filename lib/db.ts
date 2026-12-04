@@ -530,6 +530,12 @@ bovedaDB.version(12).stores({
  */
 /** Clave en `configuracion` para la cotización ARS/USD manual del usuario. */
 export const CLAVE_COTIZACION_USD = "cotizacion_usd";
+/**
+ * Claves en `configuracion` de la cotización automática: "0" la apaga (por defecto
+ * está prendida) y la fecha ISO de la última vez que se actualizó sola.
+ */
+export const CLAVE_COTIZACION_AUTO = "cotizacion_auto";
+export const CLAVE_COTIZACION_ACTUALIZADA = "cotizacion_actualizada";
 /** Clave en `configuracion` para el monto de sueldo precargado del botón "Cobrar sueldo". */
 export const CLAVE_MONTO_SUELDO = "monto_sueldo";
 /** Claves en `configuracion` para las tarifas por día de la cuenta sueldo. */

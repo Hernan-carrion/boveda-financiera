@@ -49,6 +49,12 @@ export interface DatosCalendario {
   sueldoDiario?: ConfigSueldoDiario;
   /** Feriados por fecha ("yyyy-MM-dd"): se muestran como notas del mes. */
   feriados?: Record<string, Feriado>;
+  /**
+   * Días ("yyyy-MM-dd") en que ya se registró el cobro del sueldo: el sueldo
+   * automático de ese día cuenta como cumplido, así no se suma dos veces (ya
+   * está en la cuenta). Ver `diasConSueldoCobrado`.
+   */
+  diasConSueldoCobrado?: string[];
 }
 
 /** Cómo se prevé el sueldo automático de cada día. */
@@ -322,8 +328,10 @@ export function sueldoDiarioEnMes(
   config: ConfigSueldoDiario,
   key: MonthKey,
   hoy: Date = new Date(),
+  cobrados: readonly string[] = [],
 ): Ocurrencia[] {
   if (!(config.monto > 0)) return [];
+  const yaCobrados = new Set(cobrados);
   const libres = new Set(config.diasLibres);
   const feriados = new Set(config.feriados);
   const trabajados = new Set(config.feriadosTrabajados);
@@ -341,7 +349,7 @@ export function sueldoDiarioEnMes(
       monto: config.monto,
       moneda: "ARS",
       origen: "sueldo_diario",
-      cumplida: fecha < desdeHoy,
+      cumplida: fecha < desdeHoy || yaCobrados.has(fecha),
       repite: true,
     });
   }
@@ -385,7 +393,9 @@ export function ocurrenciasDelMes(
   const manuales = previsionesEnMes(datos.previsiones, key);
   const diasConSueldoManual = new Set(manuales.filter(esOcurrenciaSueldo).map((o) => o.fecha));
   const sueldoAutomatico = (
-    datos.sueldoDiario ? sueldoDiarioEnMes(datos.sueldoDiario, key, hoy) : []
+    datos.sueldoDiario
+      ? sueldoDiarioEnMes(datos.sueldoDiario, key, hoy, datos.diasConSueldoCobrado)
+      : []
   ).filter((o) => !diasConSueldoManual.has(o.fecha));
   return ordenar([
     ...manuales,
@@ -485,6 +495,173 @@ export function proyectarSaldo(
   for (const p of Object.values(out)) {
     p.saldoEstimado = p.saldoActual + p.ingresos - p.gastos;
     p.disponible = p.saldoEstimado - p.ahorros;
+  }
+  return out;
+}
+
+/**
+ * Saldo estimado de cada día del mes `key` (en pesos): lo que hay hoy en las
+ * cuentas más todo lo previsto que todavía no se cumplió hasta ese día —
+ * ingresos (sueldo incluido), gastos, suscripciones y resúmenes de tarjeta. El
+ * ahorro no baja el saldo (sigue en la cuenta), igual que en `proyectarSaldo`,
+ * y el último día del mes da lo mismo que su `saldoEstimado`. Lo vencido sin
+ * tildar cuenta desde hoy. Sólo hay valor de hoy en adelante: los días
+ * anteriores y los meses pasados quedan afuera; sin cuentas en pesos no hay
+ * proyección.
+ */
+export function saldoPorDia(
+  datos: DatosCalendario,
+  cuentas: Cuenta[],
+  key: MonthKey,
+  hoy: Date = new Date(),
+): Map<string, number> {
+  const out = new Map<string, number>();
+  const actual = monthKey(hoy);
+  if (compararMes(key, actual) < 0) return out;
+
+  const enPesos = cuentas.filter((c) => c.moneda === "ARS");
+  if (enPesos.length === 0) return out;
+
+  // Cada movimiento pendiente en pesos, con su efecto en el saldo, desde este mes hasta `key`.
+  const movimientos: { fecha: string; delta: number }[] = [];
+  for (let i = 0; compararMes(sumarMeses(actual, i), key) <= 0; i++) {
+    for (const o of ocurrenciasDelMes(datos, sumarMeses(actual, i), hoy)) {
+      if (o.cumplida || o.moneda !== "ARS") continue;
+      if (o.tipo === "ingreso") movimientos.push({ fecha: o.fecha, delta: o.monto });
+      else if (o.tipo === "gasto") movimientos.push({ fecha: o.fecha, delta: -o.monto });
+    }
+  }
+  movimientos.sort((a, b) => a.fecha.localeCompare(b.fecha));
+
+  const hoyIso = fechaIso(hoy.getFullYear(), hoy.getMonth(), hoy.getDate());
+  let saldo = enPesos.reduce((s, c) => s + (c.saldo || 0), 0);
+  let i = 0;
+  for (let dia = 1; dia <= diasEnMes(key.year, key.month); dia++) {
+    const fecha = fechaIso(key.year, key.month, dia);
+    while (i < movimientos.length && movimientos[i].fecha <= fecha) saldo += movimientos[i++].delta;
+    if (fecha >= hoyIso) out.set(fecha, saldo);
+  }
+  return out;
+}
+
+/** Días (hora local) en que se registró un cobro de sueldo en pesos, sin repetir. */
+export function diasConSueldoCobrado(transacciones: Transaccion[]): string[] {
+  const dias = new Set<string>();
+  for (const t of transacciones) {
+    if (t.eliminado || t.tipo !== "ingreso" || t.moneda !== "ARS" || t.categoria !== "Sueldo") continue;
+    const d = new Date(t.fecha);
+    if (Number.isNaN(d.getTime())) continue;
+    dias.add(fechaIso(d.getFullYear(), d.getMonth(), d.getDate()));
+  }
+  return [...dias];
+}
+
+/** Cuántos días de diferencia puede haber entre un movimiento y su previsión para darlos por el mismo. */
+export const VENTANA_CONCILIACION_DIAS = 10;
+
+const diasEntre = (a: string, b: string): number => {
+  const t = (f: string) => {
+    const [y, m, d] = f.split("-").map(Number);
+    return Date.UTC(y, m - 1, d);
+  };
+  return Math.abs(Math.round((t(a) - t(b)) / 86400000));
+};
+
+/**
+ * La previsión (de una sola vez, todavía sin cumplir) que corresponde a un
+ * movimiento recién registrado: mismo tipo (gasto↔egreso, ingreso↔ingreso),
+ * misma moneda, el MISMO monto y una fecha a no más de
+ * `VENTANA_CONCILIACION_DIAS` días. Si hay varias, la más cercana en fecha.
+ * Las que se repiten no se concilian: no tienen "cumplida" por mes.
+ */
+export function previsionParaConciliar(
+  previsiones: Prevision[],
+  mov: { tipo: "gasto" | "ingreso"; moneda: Moneda; monto: number; fecha: string },
+): Prevision | undefined {
+  let mejor: { p: Prevision; dist: number } | undefined;
+  for (const p of previsiones) {
+    if (p.eliminado || p.cumplida || p.repetir !== "ninguna") continue;
+    if (p.tipo !== mov.tipo || p.moneda !== mov.moneda) continue;
+    if (Math.abs(p.monto - mov.monto) >= 0.005) continue;
+    const dist = diasEntre(p.fecha, mov.fecha);
+    if (dist > VENTANA_CONCILIACION_DIAS) continue;
+    if (!mejor || dist < mejor.dist || (dist === mejor.dist && (p.id ?? 0) < (mejor.p.id ?? 0))) {
+      mejor = { p, dist };
+    }
+  }
+  return mejor?.p;
+}
+
+/** Saldo de un día del calendario: `real` si el día ya cerró, estimado si es hoy o futuro. */
+export interface SaldoDia {
+  saldo: number;
+  real: boolean;
+}
+
+/** Efecto de un movimiento sobre el saldo de su cuenta (el mismo signo que usa `actions.ts`). */
+const efectoEnSaldo = (t: Transaccion): number =>
+  t.tipo === "ingreso" || t.tipo === "devolucion" ? Math.abs(t.monto) : -Math.abs(t.monto);
+
+/**
+ * Saldo REAL en pesos al cierre de cada día ya terminado del mes `key` (los
+ * anteriores a hoy), reconstruido hacia atrás: lo que hay hoy en las cuentas
+ * menos lo que se movió DESPUÉS de ese día. Así cada gasto o ingreso
+ * registrado (un ingreso extra por fuera del sueldo incluido) queda reflejado
+ * en el día en que ocurrió. Los movimientos borrados y los de otras monedas
+ * no cuentan; el día se toma en hora local. Sin cuentas en pesos no hay saldo.
+ */
+export function saldoRealPorDia(
+  cuentas: Cuenta[],
+  transacciones: Transaccion[],
+  key: MonthKey,
+  hoy: Date = new Date(),
+): Map<string, number> {
+  const out = new Map<string, number>();
+  const enPesos = cuentas.filter((c) => c.moneda === "ARS" && c.id != null);
+  if (enPesos.length === 0) return out;
+  const ids = new Set(enPesos.map((c) => c.id));
+
+  const hoyIso = fechaIso(hoy.getFullYear(), hoy.getMonth(), hoy.getDate());
+  const movimientos: { fecha: string; delta: number }[] = [];
+  for (const t of transacciones) {
+    if (t.eliminado || t.moneda !== "ARS" || !ids.has(t.cuenta_id)) continue;
+    const d = new Date(t.fecha);
+    if (Number.isNaN(d.getTime())) continue;
+    movimientos.push({ fecha: fechaIso(d.getFullYear(), d.getMonth(), d.getDate()), delta: efectoEnSaldo(t) });
+  }
+
+  const dias = diasEnMes(key.year, key.month);
+  const fechas: string[] = [];
+  for (let dia = 1; dia <= dias; dia++) {
+    const fecha = fechaIso(key.year, key.month, dia);
+    if (fecha < hoyIso) fechas.push(fecha);
+  }
+  const actual = enPesos.reduce((s, c) => s + (c.saldo || 0), 0);
+  for (const fecha of fechas) {
+    const despues = movimientos.reduce((s, m) => (m.fecha > fecha ? s + m.delta : s), 0);
+    out.set(fecha, actual - despues);
+  }
+  return out;
+}
+
+/**
+ * Saldo de cada día del mes para mostrar en el calendario: real para los días
+ * que ya cerraron (con los movimientos que cargaste) y estimado desde hoy
+ * (lo que hay en las cuentas más lo previsto que falta).
+ */
+export function saldosDelCalendario(
+  datos: DatosCalendario,
+  cuentas: Cuenta[],
+  transacciones: Transaccion[],
+  key: MonthKey,
+  hoy: Date = new Date(),
+): Map<string, SaldoDia> {
+  const out = new Map<string, SaldoDia>();
+  for (const [fecha, saldo] of saldoRealPorDia(cuentas, transacciones, key, hoy)) {
+    out.set(fecha, { saldo, real: true });
+  }
+  for (const [fecha, saldo] of saldoPorDia(datos, cuentas, key, hoy)) {
+    out.set(fecha, { saldo, real: false });
   }
   return out;
 }

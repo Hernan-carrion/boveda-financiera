@@ -24,6 +24,7 @@ import { calcularCuotas } from "./cuotas";
 import { getTarifasTurno } from "./config";
 import { avanzarSiVencida, diaAnclaVigente, diaDeFecha, diasHasta } from "./recordatorios";
 import { diasEnMes } from "./previsiones";
+import { conciliarPrevision } from "./previsionesActions";
 
 /**
  * Todas las mutaciones pasan por acá para mantener consistente el saldo de
@@ -45,7 +46,7 @@ function signo(tipo: ResultadoGasto["tipo"]): number {
 }
 
 export async function registrarTransaccion(res: ResultadoGasto) {
-  return bovedaDB.transaction("rw", bovedaDB.cuentas, bovedaDB.transacciones, async () => {
+  return bovedaDB.transaction("rw", bovedaDB.cuentas, bovedaDB.transacciones, bovedaDB.previsiones, async () => {
     let cuenta = await bovedaDB.cuentas.where("nombre").equals(res.cuenta).first();
     if (!cuenta) {
       cuenta = await bovedaDB.cuentas.where("moneda").equals(res.moneda).first();
@@ -57,7 +58,7 @@ export async function registrarTransaccion(res: ResultadoGasto) {
     const delta = signo(res.tipo) * Math.abs(res.monto);
     await bovedaDB.cuentas.update(cuenta.id, { saldo: cuenta.saldo + delta });
 
-    return bovedaDB.transacciones.add({
+    const id = await bovedaDB.transacciones.add({
       cuenta_id: cuenta.id,
       tipo: res.tipo,
       monto: Math.abs(res.monto),
@@ -69,6 +70,11 @@ export async function registrarTransaccion(res: ResultadoGasto) {
         ? { reintegrable: true as const, reintegrado: false as const }
         : {}),
     });
+    // Un gasto o ingreso común cumple la previsión que lo anticipaba (si la hay).
+    if (res.tipo === "egreso" || res.tipo === "ingreso") {
+      await conciliarPrevision({ tipo: res.tipo, moneda: res.moneda, monto: Math.abs(res.monto) });
+    }
+    return id;
   });
 }
 
@@ -381,6 +387,7 @@ export async function cobrarSueldo(
     "rw",
     bovedaDB.cuentas,
     bovedaDB.transacciones,
+    bovedaDB.previsiones,
     async () => {
       const cuenta = await bovedaDB.cuentas.where("nombre").equals("Mercado Pago").first();
       if (!cuenta || cuenta.id == null) {
@@ -398,6 +405,7 @@ export async function cobrarSueldo(
         descripcion: "Cobro de sueldo",
         fecha: new Date().toISOString(),
       });
+      await conciliarPrevision({ tipo: "ingreso", moneda: cuenta.moneda, monto: m });
 
       return { moneda: cuenta.moneda, monto: m };
     },
@@ -427,6 +435,7 @@ export async function cobrarIngresoExtra(
     "rw",
     bovedaDB.cuentas,
     bovedaDB.transacciones,
+    bovedaDB.previsiones,
     async () => {
       const cuenta = await bovedaDB.cuentas.where("nombre").equals("Mercado Pago").first();
       if (!cuenta || cuenta.id == null) {
@@ -444,6 +453,7 @@ export async function cobrarIngresoExtra(
         descripcion: descripcion?.trim() || categoria,
         fecha: new Date().toISOString(),
       });
+      await conciliarPrevision({ tipo: "ingreso", moneda: cuenta.moneda, monto: m });
 
       return { moneda: cuenta.moneda, monto: m };
     },

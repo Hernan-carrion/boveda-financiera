@@ -912,7 +912,7 @@ export async function editarCompraTarjeta(id: number, cambios: CambiosCompraTarj
     bovedaDB.deudas_tarjetas,
     async () => {
       const actual = await bovedaDB.compras_tarjeta.get(id);
-      if (!actual) throw new Error("Compra inexistente.");
+      if (!actual || actual.eliminado) throw new Error("Compra inexistente.");
 
       await revertirCuotasCompra(actual);
 
@@ -950,7 +950,8 @@ export async function borrarCompraTarjeta(id: number) {
     bovedaDB.deudas_tarjetas,
     async () => {
       const actual = await bovedaDB.compras_tarjeta.get(id);
-      if (!actual) return;
+      // Ya borrada: no revertir de nuevo (se llevaría lo de otras compras del período).
+      if (!actual || actual.eliminado) return;
 
       await revertirCuotasCompra(actual);
       await bovedaDB.compras_tarjeta.update(id, {

@@ -5,13 +5,16 @@ import type { TipoPrevision } from "@/lib/db";
 import type { MonthKey } from "@/lib/historical";
 import { diasDelMes } from "@/lib/sueldo";
 import { esOcurrenciaSueldo, type Ocurrencia } from "@/lib/previsiones";
-import { cn } from "@/lib/utils";
+import { abreviarMonto, cn, formatMonedaCompact } from "@/lib/utils";
 import { COLOR_TIPO } from "@/components/PrevisionForm";
 
 const NOMBRES_DIA = ["L", "M", "M", "J", "V", "S", "D"];
 const ORDEN_PUNTOS: TipoPrevision[] = ["ingreso", "gasto", "ahorro", "nota"];
 
-/** Grilla del mes (lunes a domingo): un punto de color por cada tipo que cae ese día. */
+/**
+ * Grilla del mes (lunes a domingo): un punto de color por cada tipo que cae ese
+ * día y, debajo, el saldo estimado de ese día (de hoy en adelante).
+ */
 export default function CalendarioMes({
   mes,
   porDia,
@@ -20,6 +23,7 @@ export default function CalendarioMes({
   onSeleccionar,
   sueldos,
   modoSueldo = false,
+  saldos,
 }: {
   mes: MonthKey;
   porDia: Map<string, Ocurrencia[]>;
@@ -30,6 +34,8 @@ export default function CalendarioMes({
   sueldos?: Map<string, Ocurrencia>;
   /** Con el modo sueldo prendido, tocar un día lo marca o desmarca como cobro. */
   modoSueldo?: boolean;
+  /** Saldo estimado en pesos de cada día ("yyyy-MM-dd"); los días sin dato no muestran nada. */
+  saldos?: Map<string, number>;
 }) {
   const celdas = diasDelMes(mes);
   // diaSemana: 0 = domingo; en la grilla el lunes va primero.
@@ -53,6 +59,7 @@ export default function CalendarioMes({
         );
         const activo = c.fecha === seleccionado;
         const sueldo = sueldos?.get(c.fecha);
+        const saldo = saldos?.get(c.fecha);
         // En modo sueldo el aria-pressed refleja si ese día tiene cobro marcado.
         const presionado = modoSueldo ? !!sueldo : activo;
         // El sueldo se anuncia aparte, no como una "previsión" más.
@@ -61,6 +68,7 @@ export default function CalendarioMes({
           `${c.numero}`,
           otras ? `${otras} ${otras === 1 ? "previsión" : "previsiones"}` : "",
           sueldo ? (sueldo.cumplida ? "sueldo cobrado" : "sueldo previsto") : "",
+          saldo != null ? `saldo estimado ${formatMonedaCompact(saldo, "ARS")}` : "",
         ]
           .filter(Boolean)
           .join(", ");
@@ -72,7 +80,7 @@ export default function CalendarioMes({
             aria-pressed={presionado}
             aria-label={modoSueldo ? `Marcar sueldo el ${etiqueta}` : etiqueta}
             className={cn(
-              "flex min-h-14 flex-col items-center justify-start gap-1 rounded-lg border pt-1.5 text-sm font-medium tabular-nums transition-colors sm:min-h-16",
+              "flex min-h-[4.5rem] flex-col items-center justify-start gap-0.5 rounded-lg border px-0.5 pt-1.5 text-sm font-medium tabular-nums transition-colors sm:min-h-20",
               activo
                 ? "border-emerald-400/70 bg-emerald-500/15 text-emerald-100"
                 : "border-line bg-surface text-zinc-300 hover:bg-zinc-800/60",
@@ -89,6 +97,15 @@ export default function CalendarioMes({
               {tipos.map((t) => (
                 <span key={t} className={cn("size-1.5 rounded-full", COLOR_TIPO[t].punto)} />
               ))}
+            </span>
+            <span
+              aria-hidden
+              className={cn(
+                "max-w-full truncate text-[10px] font-normal leading-none",
+                saldo == null ? "invisible" : saldo < 0 ? "text-rose-400" : "text-subtle",
+              )}
+            >
+              {saldo == null ? "·" : abreviarMonto(saldo)}
             </span>
           </button>
         );

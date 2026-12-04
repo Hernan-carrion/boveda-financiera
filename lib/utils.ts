@@ -25,6 +25,30 @@ export function formatMonedaCompact(monto: number, moneda: Moneda) {
   }).format(monto ?? 0);
 }
 
+/**
+ * Monto abreviado para celdas chicas: 850, 48,5k, 960k, 1,24M. Los negativos
+ * llevan "−". Redondea al tamaño visible, así que 999.500 es "1M", no "1000k".
+ */
+export function abreviarMonto(monto: number): string {
+  if (!Number.isFinite(monto)) return "0";
+  const signo = monto < 0 ? "−" : "";
+  const abs = Math.abs(monto);
+  const fmt = (v: number, max: number) =>
+    new Intl.NumberFormat("es-AR", { maximumFractionDigits: max }).format(v);
+
+  const entero = Math.round(abs);
+  if (entero < 1000) return `${signo}${entero}`;
+
+  if (abs < 1_000_000) {
+    const decimales = abs >= 100_000 ? 0 : 1;
+    const factor = 10 ** decimales;
+    const miles = Math.round((abs / 1000) * factor) / factor;
+    if (miles < 1000) return `${signo}${fmt(miles, decimales)}k`;
+  }
+  const millones = Math.round((abs / 1_000_000) * 100) / 100;
+  return `${signo}${fmt(millones, 2)}M`;
+}
+
 /** "+12,3%" / "−4,0%" con signo explícito. */
 export function formatPct(valor: number, decimals = 1) {
   const n = Number.isFinite(valor) ? valor : 0;

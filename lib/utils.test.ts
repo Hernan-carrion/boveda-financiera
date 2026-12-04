@@ -1,6 +1,6 @@
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { cn, formatFecha, formatMoneda, formatMonedaCompact, formatPct, periodoActual } from "./utils.ts";
+import { abreviarMonto, cn, formatFecha, formatMoneda, formatMonedaCompact, formatPct, periodoActual } from "./utils.ts";
 
 // Intl usa espacios no separables entre el símbolo y el número.
 const plano = (s: string) => s.replace(/\s/g, " ");
@@ -20,6 +20,43 @@ describe("formatMoneda", () => {
 describe("formatMonedaCompact", () => {
   test("no muestra decimales", () => {
     assert.equal(plano(formatMonedaCompact(1234567.89, "ARS")), "$ 1.234.568");
+  });
+});
+
+describe("abreviarMonto (para celdas chicas)", () => {
+  test("menos de mil queda entero", () => {
+    assert.equal(abreviarMonto(0), "0");
+    assert.equal(abreviarMonto(850), "850");
+    assert.equal(abreviarMonto(999), "999");
+  });
+  test("miles en k, con un decimal si hace falta", () => {
+    assert.equal(abreviarMonto(48500), "48,5k");
+    assert.equal(abreviarMonto(1000), "1k");
+    assert.equal(abreviarMonto(12300), "12,3k");
+    assert.equal(abreviarMonto(88500), "88,5k");
+  });
+  test("desde 100 mil no lleva decimales", () => {
+    assert.equal(abreviarMonto(960000), "960k");
+    assert.equal(abreviarMonto(123456), "123k");
+  });
+  test("millones en M con hasta dos decimales", () => {
+    assert.equal(abreviarMonto(1000000), "1M");
+    assert.equal(abreviarMonto(1240000), "1,24M");
+    assert.equal(abreviarMonto(1200000), "1,2M");
+    assert.equal(abreviarMonto(12500000), "12,5M");
+  });
+  test("negativos con signo menos", () => {
+    assert.equal(abreviarMonto(-2500), "−2,5k");
+    assert.equal(abreviarMonto(-300), "−300");
+    assert.equal(abreviarMonto(-1500000), "−1,5M");
+  });
+  test("no redondea hacia arriba un valor que cambia de unidad", () => {
+    assert.equal(abreviarMonto(999999), "1M");
+    assert.equal(abreviarMonto(999500), "1M");
+  });
+  test("valores raros caen en 0", () => {
+    assert.equal(abreviarMonto(Number.NaN), "0");
+    assert.equal(abreviarMonto(Number.POSITIVE_INFINITY), "0");
   });
 });
 

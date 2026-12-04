@@ -489,6 +489,51 @@ export function proyectarSaldo(
   return out;
 }
 
+/**
+ * Saldo estimado de cada día del mes `key` (en pesos): lo que hay hoy en las
+ * cuentas más todo lo previsto que todavía no se cumplió hasta ese día —
+ * ingresos (sueldo incluido), gastos, suscripciones y resúmenes de tarjeta. El
+ * ahorro no baja el saldo (sigue en la cuenta), igual que en `proyectarSaldo`,
+ * y el último día del mes da lo mismo que su `saldoEstimado`. Lo vencido sin
+ * tildar cuenta desde hoy. Sólo hay valor de hoy en adelante: los días
+ * anteriores y los meses pasados quedan afuera; sin cuentas en pesos no hay
+ * proyección.
+ */
+export function saldoPorDia(
+  datos: DatosCalendario,
+  cuentas: Cuenta[],
+  key: MonthKey,
+  hoy: Date = new Date(),
+): Map<string, number> {
+  const out = new Map<string, number>();
+  const actual = monthKey(hoy);
+  if (compararMes(key, actual) < 0) return out;
+
+  const enPesos = cuentas.filter((c) => c.moneda === "ARS");
+  if (enPesos.length === 0) return out;
+
+  // Cada movimiento pendiente en pesos, con su efecto en el saldo, desde este mes hasta `key`.
+  const movimientos: { fecha: string; delta: number }[] = [];
+  for (let i = 0; compararMes(sumarMeses(actual, i), key) <= 0; i++) {
+    for (const o of ocurrenciasDelMes(datos, sumarMeses(actual, i), hoy)) {
+      if (o.cumplida || o.moneda !== "ARS") continue;
+      if (o.tipo === "ingreso") movimientos.push({ fecha: o.fecha, delta: o.monto });
+      else if (o.tipo === "gasto") movimientos.push({ fecha: o.fecha, delta: -o.monto });
+    }
+  }
+  movimientos.sort((a, b) => a.fecha.localeCompare(b.fecha));
+
+  const hoyIso = fechaIso(hoy.getFullYear(), hoy.getMonth(), hoy.getDate());
+  let saldo = enPesos.reduce((s, c) => s + (c.saldo || 0), 0);
+  let i = 0;
+  for (let dia = 1; dia <= diasEnMes(key.year, key.month); dia++) {
+    const fecha = fechaIso(key.year, key.month, dia);
+    while (i < movimientos.length && movimientos[i].fecha <= fecha) saldo += movimientos[i++].delta;
+    if (fecha >= hoyIso) out.set(fecha, saldo);
+  }
+  return out;
+}
+
 export interface RealDelMes {
   gastos: number;
   ingresos: number;

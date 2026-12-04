@@ -20,6 +20,7 @@ import {
   ocurrenciasDelMes,
   proyectarSaldo,
   realDelMes,
+  saldoPorDia,
   resumenSueldos,
   sueldosPorDia,
   totalesDelMes,
@@ -97,6 +98,7 @@ export default function CalendarioPage() {
     [datos, cuentas, mes],
   );
   const real = useMemo(() => realDelMes(transacciones ?? [], mes), [transacciones, mes]);
+  const saldos = useMemo(() => saldoPorDia(datos, cuentas ?? [], mes), [datos, cuentas, mes]);
 
   const prefijo = `${mes.year}-${String(mes.month + 1).padStart(2, "0")}`;
   // Día mostrado: el elegido si pertenece al mes que se ve; si no, hoy (si cae acá) o el 1.
@@ -212,6 +214,7 @@ export default function CalendarioPage() {
             onSeleccionar={(fecha) => void tocarDia(fecha)}
             sueldos={sueldos}
             modoSueldo={modoSueldo}
+            saldos={saldos}
           />
           <p className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-subtle">
             <span className="flex items-center gap-1.5"><Banknote size={12} className="text-emerald-400" aria-hidden />Sueldo</span>
@@ -219,6 +222,7 @@ export default function CalendarioPage() {
             <span className="flex items-center gap-1.5"><span className="size-2 rounded-full bg-red-400" />Gasto</span>
             <span className="flex items-center gap-1.5"><span className="size-2 rounded-full bg-sky-400" />Ahorro</span>
             <span className="flex items-center gap-1.5"><span className="size-2 rounded-full bg-violet-400" />Nota</span>
+            <span>Número chico: saldo estimado del día</span>
           </p>
         </Card>
       </section>

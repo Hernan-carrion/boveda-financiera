@@ -12,6 +12,7 @@ import {
   proximasOcurrencias,
   proyectarSaldo,
   realDelMes,
+  saldoPorDia,
   sueldoDiarioEnMes,
   suscripcionesEnMes,
   tarjetasEnMes,
@@ -633,5 +634,122 @@ describe("diaConSueldoAutomatico (qué días ofrecen el interruptor)", () => {
   });
   test("una fecha inválida no", () => {
     assert.equal(diaConSueldoAutomatico("hola", true, hoy), false);
+  });
+});
+
+describe("saldoPorDia (saldo estimado de cada día)", () => {
+  const hoy = new Date(2026, 11, 4, 12); // viernes 4
+  const ctas = [cuenta({ saldo: 48500 })];
+  const ingreso = (fecha: string, monto: number, extra: Partial<Prevision> = {}) =>
+    prev({ id: Math.floor(Math.random() * 1e9), tipo: "ingreso", titulo: "Venta", fecha, monto, ...extra });
+  const gasto = (fecha: string, monto: number, extra: Partial<Prevision> = {}) =>
+    prev({ id: Math.floor(Math.random() * 1e9), tipo: "gasto", fecha, monto, ...extra });
+
+  test("hoy arranca en el saldo actual (más lo que cae hoy) y los días anteriores no se calculan", () => {
+    const m = saldoPorDia(datos(), ctas, dic, hoy);
+    assert.equal(m.get("2026-12-04"), 48500);
+    assert.equal(m.get("2026-12-03"), undefined);
+    assert.equal(m.get("2026-12-01"), undefined);
+  });
+
+  test("un gasto previsto baja el saldo desde ese día en adelante", () => {
+    const m = saldoPorDia(datos({ previsiones: [gasto("2026-12-10", 8500)] }), ctas, dic, hoy);
+    assert.equal(m.get("2026-12-09"), 48500);
+    assert.equal(m.get("2026-12-10"), 40000);
+    assert.equal(m.get("2026-12-31"), 40000);
+  });
+
+  test("un ingreso lo sube, y varios movimientos se acumulan en orden", () => {
+    const m = saldoPorDia(
+      datos({ previsiones: [gasto("2026-12-10", 8500), ingreso("2026-12-12", 30000), gasto("2026-12-20", 50000)] }),
+      ctas,
+      dic,
+      hoy,
+    );
+    assert.deepEqual(
+      ["2026-12-11", "2026-12-12", "2026-12-19", "2026-12-20"].map((f) => m.get(f)),
+      [40000, 70000, 70000, 20000],
+    );
+  });
+
+  test("puede quedar negativo", () => {
+    const m = saldoPorDia(datos({ previsiones: [gasto("2026-12-05", 60000)] }), ctas, dic, hoy);
+    assert.equal(m.get("2026-12-05"), -11500);
+  });
+
+  test("las suscripciones y los resúmenes de tarjeta (gastos fijos) se descuentan solos", () => {
+    const d = datos({
+      suscripciones: [sub({ dia_cobro: 10, monto: 5000 })],
+      tarjetas: [tarjeta({ dia_vencimiento: 15 })],
+      deudas: [deuda({ periodo: "2026-12", monto_total: 20000 })],
+    });
+    const m = saldoPorDia(d, ctas, dic, hoy);
+    assert.equal(m.get("2026-12-09"), 48500);
+    assert.equal(m.get("2026-12-10"), 43500);
+    assert.equal(m.get("2026-12-15"), 23500);
+  });
+
+  test("lo cumplido no se descuenta de nuevo (ya está en el saldo)", () => {
+    const d = datos({ previsiones: [gasto("2026-12-10", 8500, { cumplida: true })], suscripciones: [sub({ ultimo_cobro_periodo: "2026-12" })] });
+    assert.equal(saldoPorDia(d, ctas, dic, hoy).get("2026-12-31"), 48500);
+  });
+
+  test("lo vencido sin tildar sigue contando desde hoy (no se registró)", () => {
+    const m = saldoPorDia(datos({ previsiones: [gasto("2026-12-02", 8500)] }), ctas, dic, hoy);
+    assert.equal(m.get("2026-12-04"), 40000);
+  });
+
+  test("el ahorro y las notas no bajan el saldo; lo en dólares no se mezcla", () => {
+    const d = datos({
+      previsiones: [
+        prev({ id: 1, tipo: "ahorro", fecha: "2026-12-10", monto: 10000 }),
+        prev({ id: 2, tipo: "nota", fecha: "2026-12-10", monto: 99 }),
+        gasto("2026-12-10", 50, { moneda: "USD" }),
+      ],
+    });
+    assert.equal(saldoPorDia(d, ctas, dic, hoy).get("2026-12-31"), 48500);
+  });
+
+  test("incluye el sueldo diario automático: cada día suma", () => {
+    const d = datos({ sueldoDiario: { monto: 40000, domingos: true, diasLibres: [], feriados: [], feriadosTrabajados: [] } });
+    const m = saldoPorDia(d, ctas, dic, hoy);
+    assert.equal(m.get("2026-12-04"), 88500);
+    assert.equal(m.get("2026-12-05"), 128500);
+  });
+
+  test("el último día del mes coincide con el saldo estimado a fin de mes", () => {
+    const d = datos({
+      previsiones: [gasto("2026-12-10", 8500), ingreso("2026-12-12", 30000)],
+      suscripciones: [sub({ dia_cobro: 20 })],
+      sueldoDiario: { monto: 40000, domingos: false, diasLibres: ["2026-12-24"], feriados: [], feriadosTrabajados: [] },
+    });
+    const estimado = proyectarSaldo(d, ctas, dic, hoy).ARS?.saldoEstimado;
+    assert.equal(saldoPorDia(d, ctas, dic, hoy).get("2026-12-31"), estimado);
+  });
+
+  test("un mes futuro sigue desde lo que pasa en los meses anteriores", () => {
+    const d = datos({ previsiones: [gasto("2026-12-10", 8500), gasto("2027-01-05", 1500)] });
+    const ene = { year: 2027, month: 0 };
+    const m = saldoPorDia(d, ctas, ene, hoy);
+    assert.equal(m.get("2027-01-01"), 40000);
+    assert.equal(m.get("2027-01-05"), 38500);
+    assert.equal(m.get("2027-01-31"), 38500);
+  });
+
+  test("un mes pasado no tiene saldo estimado", () => {
+    assert.equal(saldoPorDia(datos(), ctas, { year: 2026, month: 10 }, hoy).size, 0);
+  });
+
+  test("suma sólo las cuentas en pesos; sin ninguna no hay saldo", () => {
+    const mixtas = [cuenta({ saldo: 48500 }), cuenta({ id: 2, moneda: "USD", saldo: 900 })];
+    assert.equal(saldoPorDia(datos(), mixtas, dic, hoy).get("2026-12-04"), 48500);
+    assert.equal(saldoPorDia(datos(), [cuenta({ moneda: "USD", saldo: 900 })], dic, hoy).size, 0);
+  });
+
+  test("el último día de un mes de 28 días tiene valor y el día 29 no existe", () => {
+    const feb = { year: 2027, month: 1 };
+    const m = saldoPorDia(datos(), ctas, feb, hoy);
+    assert.equal(m.get("2027-02-28"), 48500);
+    assert.equal(m.has("2027-02-29"), false);
   });
 });

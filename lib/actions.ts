@@ -456,12 +456,15 @@ export async function marcarDiaTrabajado(
   const monto = turno === "completo" ? tarifas.completo : turno === "medio" ? tarifas.medio : 0;
   const ahora = new Date().toISOString();
 
-  const existente = await bovedaDB.dias_trabajados.where("fecha").equals(fecha).first();
-  if (existente && existente.id != null) {
-    await bovedaDB.dias_trabajados.update(existente.id, { turno, monto, last_updated: ahora });
-  } else {
-    await bovedaDB.dias_trabajados.add({ fecha, turno, monto, last_updated: ahora });
-  }
+  // En una transacción por la misma razón que `marcarHabito`: `fecha` es única.
+  await bovedaDB.transaction("rw", bovedaDB.dias_trabajados, async () => {
+    const existente = await bovedaDB.dias_trabajados.where("fecha").equals(fecha).first();
+    if (existente && existente.id != null) {
+      await bovedaDB.dias_trabajados.update(existente.id, { turno, monto, last_updated: ahora });
+    } else {
+      await bovedaDB.dias_trabajados.add({ fecha, turno, monto, last_updated: ahora });
+    }
+  });
 }
 
 /* -------------------------- Vida: proyectos y tareas -------------------------- */
@@ -695,15 +698,19 @@ export async function borrarHabito(id: number) {
  */
 export async function marcarHabito(habito_id: number, fecha: string, hecho: boolean) {
   const ahora = new Date().toISOString();
-  const existente = await bovedaDB.habito_registros
-    .where("[habito_id+fecha]")
-    .equals([habito_id, fecha])
-    .first();
-  if (existente && existente.id != null) {
-    await bovedaDB.habito_registros.update(existente.id, { hecho, last_updated: ahora });
-  } else {
-    await bovedaDB.habito_registros.add({ habito_id, fecha, hecho, last_updated: ahora });
-  }
+  // En una transacción: con dos toques casi simultáneos los dos veían "no hay
+  // fila" y el segundo `add` chocaba con el índice único (habito_id + fecha).
+  await bovedaDB.transaction("rw", bovedaDB.habito_registros, async () => {
+    const existente = await bovedaDB.habito_registros
+      .where("[habito_id+fecha]")
+      .equals([habito_id, fecha])
+      .first();
+    if (existente && existente.id != null) {
+      await bovedaDB.habito_registros.update(existente.id, { hecho, last_updated: ahora });
+    } else {
+      await bovedaDB.habito_registros.add({ habito_id, fecha, hecho, last_updated: ahora });
+    }
+  });
 }
 
 /* -------------------------- Exportación CSV -------------------------- */

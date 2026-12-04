@@ -8,9 +8,10 @@ import {
   procesarSuscripcionesVencidas,
 } from "@/lib/actions";
 import { actualizarCotizacionAuto } from "@/lib/cotizacionAuto";
+import { copiarPresupuestosAlEmpezarElMes } from "@/lib/presupuestosActions";
 import { startAutoSync, pullFromCloud, pushConCola } from "@/lib/syncService";
 import { supabaseEnabled } from "@/lib/supabase";
-import { formatMoneda } from "@/lib/utils";
+import { formatMoneda, periodoActual } from "@/lib/utils";
 import { respaldarSiCorresponde } from "@/lib/backupAuto";
 
 /**
@@ -66,6 +67,18 @@ export default function AppInit() {
               ? `Se registró la suscripción "${cobradas[0]}"`
               : `Se registraron ${cobradas.length} suscripciones del mes`,
             { description: cobradas.join(" · ") },
+          );
+        }
+      } catch {
+        /* no bloquea la carga de la app */
+      }
+
+      try {
+        const copiados = await copiarPresupuestosAlEmpezarElMes(periodoActual());
+        if (!cancelado && copiados > 0) {
+          toast.success(
+            `Se copiaron ${copiados} presupuesto${copiados === 1 ? "" : "s"} del mes anterior`,
+            { description: "Podés ajustarlos en Presupuestos." },
           );
         }
       } catch {

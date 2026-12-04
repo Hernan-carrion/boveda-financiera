@@ -19,8 +19,18 @@ beforeEach(async () => {
 const hoy = new Date(2026, 11, 4, 12);
 
 describe("getSueldoDiarioConfig", () => {
-  test("sin configurar: tarifa de turno completo, domingos incluidos y ningún día libre", async () => {
-    assert.deepEqual(await getSueldoDiarioConfig(), { monto: 40000, domingos: true, diasLibres: [] });
+  test("sin configurar: tarifa de turno completo, domingos incluidos, ningún día libre ni feriado trabajado", async () => {
+    const c = await getSueldoDiarioConfig();
+    assert.deepEqual(
+      [c.monto, c.domingos, c.diasLibres, c.feriadosTrabajados],
+      [40000, true, [], []],
+    );
+  });
+
+  test("trae los feriados cargados", async () => {
+    const c = await getSueldoDiarioConfig();
+    assert.ok(c.feriados.includes("2026-12-08"));
+    assert.ok(c.feriados.includes("2027-06-21"));
   });
 
   test("sigue la tarifa de turno completo de la cuenta sueldo", async () => {
@@ -40,10 +50,10 @@ describe("getSueldoDiarioConfig", () => {
   test("ignora entradas que no son fechas yyyy-MM-dd", async () => {
     await bovedaDB.configuracion.add({
       clave: "sueldo_diario_dias_libres",
-      valor: JSON.stringify(["2026-12-25", 7, "mañana", "2026-13-40", null]),
+      valor: JSON.stringify(["2026-12-28", 7, "mañana", "2026-13-40", null]),
       last_updated: "x",
     });
-    assert.deepEqual((await getSueldoDiarioConfig()).diasLibres, ["2026-12-25"]);
+    assert.deepEqual((await getSueldoDiarioConfig()).diasLibres, ["2026-12-28"]);
   });
 });
 
@@ -64,17 +74,17 @@ describe("setSueldoDomingos", () => {
 
 describe("alternarDiaSinSueldo", () => {
   test("marca un día como sin sueldo y al repetir lo vuelve a activar", async () => {
-    assert.equal(await alternarDiaSinSueldo("2026-12-25", hoy), "sin_sueldo");
-    assert.deepEqual((await getSueldoDiarioConfig()).diasLibres, ["2026-12-25"]);
-    assert.equal(await alternarDiaSinSueldo("2026-12-25", hoy), "con_sueldo");
+    assert.equal(await alternarDiaSinSueldo("2026-12-28", hoy), "sin_sueldo");
+    assert.deepEqual((await getSueldoDiarioConfig()).diasLibres, ["2026-12-28"]);
+    assert.equal(await alternarDiaSinSueldo("2026-12-28", hoy), "con_sueldo");
     assert.deepEqual((await getSueldoDiarioConfig()).diasLibres, []);
   });
 
   test("guarda varios días en orden y sin repetidos", async () => {
-    await alternarDiaSinSueldo("2026-12-25", hoy);
-    await alternarDiaSinSueldo("2026-12-08", hoy);
-    await alternarDiaSinSueldo("2027-01-01", hoy);
-    assert.deepEqual((await getSueldoDiarioConfig()).diasLibres, ["2026-12-08", "2026-12-25", "2027-01-01"]);
+    await alternarDiaSinSueldo("2026-12-28", hoy);
+    await alternarDiaSinSueldo("2026-12-09", hoy);
+    await alternarDiaSinSueldo("2027-01-04", hoy);
+    assert.deepEqual((await getSueldoDiarioConfig()).diasLibres, ["2026-12-09", "2026-12-28", "2027-01-04"]);
   });
 
   test("permite apagar un día anterior a hoy dentro del mes actual", async () => {
@@ -95,13 +105,42 @@ describe("alternarDiaSinSueldo", () => {
   });
 
   test("dos toques simultáneos sobre días distintos no pisan al otro", async () => {
-    await Promise.all([alternarDiaSinSueldo("2026-12-24", hoy), alternarDiaSinSueldo("2026-12-25", hoy)]);
-    assert.deepEqual((await getSueldoDiarioConfig()).diasLibres, ["2026-12-24", "2026-12-25"]);
+    await Promise.all([alternarDiaSinSueldo("2026-12-24", hoy), alternarDiaSinSueldo("2026-12-28", hoy)]);
+    assert.deepEqual((await getSueldoDiarioConfig()).diasLibres, ["2026-12-24", "2026-12-28"]);
   });
 
   test("renueva last_updated para que sincronice", async () => {
-    await alternarDiaSinSueldo("2026-12-25", hoy);
+    await alternarDiaSinSueldo("2026-12-28", hoy);
     const fila = await bovedaDB.configuracion.where("clave").equals("sueldo_diario_dias_libres").first();
+    assert.ok(fila?.last_updated);
+  });
+});
+
+describe("alternarDiaSinSueldo en un feriado", () => {
+  test("por defecto un feriado no suma: prender lo marca como trabajado, y apagar lo desmarca", async () => {
+    assert.equal(await alternarDiaSinSueldo("2026-12-08", hoy), "con_sueldo");
+    let c = await getSueldoDiarioConfig();
+    assert.deepEqual([c.feriadosTrabajados, c.diasLibres], [["2026-12-08"], []]);
+    assert.equal(await alternarDiaSinSueldo("2026-12-08", hoy), "sin_sueldo");
+    c = await getSueldoDiarioConfig();
+    assert.deepEqual([c.feriadosTrabajados, c.diasLibres], [[], []]);
+  });
+
+  test("un día común sigue usando la lista de días libres", async () => {
+    await alternarDiaSinSueldo("2026-12-28", hoy);
+    const c = await getSueldoDiarioConfig();
+    assert.deepEqual([c.diasLibres, c.feriadosTrabajados], [["2026-12-28"], []]);
+  });
+
+  test("los feriados trabajados de meses que ya pasaron se descartan al guardar", async () => {
+    await alternarDiaSinSueldo("2026-12-08", hoy);
+    await alternarDiaSinSueldo("2027-01-01", new Date(2027, 0, 20, 12));
+    assert.deepEqual((await getSueldoDiarioConfig()).feriadosTrabajados, ["2027-01-01"]);
+  });
+
+  test("renueva last_updated para que sincronice", async () => {
+    await alternarDiaSinSueldo("2026-12-08", hoy);
+    const fila = await bovedaDB.configuracion.where("clave").equals("sueldo_diario_feriados_trabajados").first();
     assert.ok(fila?.last_updated);
   });
 });

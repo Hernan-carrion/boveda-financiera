@@ -541,6 +541,8 @@ export const CLAVE_TARIFA_TURNO_COMPLETO = "tarifa_turno_completo";
  */
 export const CLAVE_SUELDO_DOMINGOS = "sueldo_diario_domingos";
 export const CLAVE_SUELDO_DIAS_LIBRES = "sueldo_diario_dias_libres";
+/** JSON con los feriados ("yyyy-MM-dd") en los que sí se trabaja. */
+export const CLAVE_SUELDO_FERIADOS_TRABAJADOS = "sueldo_diario_feriados_trabajados";
 
 /**
  * Las filas iniciales llevan un timestamp "de época" a propósito: son valores

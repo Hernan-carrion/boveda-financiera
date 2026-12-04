@@ -4,7 +4,7 @@ import { Banknote } from "lucide-react";
 import type { TipoPrevision } from "@/lib/db";
 import type { MonthKey } from "@/lib/historical";
 import { diasDelMes } from "@/lib/sueldo";
-import { esOcurrenciaSueldo, type Ocurrencia } from "@/lib/previsiones";
+import { esOcurrenciaSueldo, type Ocurrencia, type SaldoDia } from "@/lib/previsiones";
 import { abreviarMonto, cn, formatMonedaCompact } from "@/lib/utils";
 import { COLOR_TIPO } from "@/components/PrevisionForm";
 
@@ -13,7 +13,7 @@ const ORDEN_PUNTOS: TipoPrevision[] = ["ingreso", "gasto", "ahorro", "nota"];
 
 /**
  * Grilla del mes (lunes a domingo): un punto de color por cada tipo que cae ese
- * día y, debajo, el saldo estimado de ese día (de hoy en adelante).
+ * día y, debajo, el saldo de ese día: real hasta ayer, estimado desde hoy.
  */
 export default function CalendarioMes({
   mes,
@@ -34,8 +34,8 @@ export default function CalendarioMes({
   sueldos?: Map<string, Ocurrencia>;
   /** Con el modo sueldo prendido, tocar un día lo marca o desmarca como cobro. */
   modoSueldo?: boolean;
-  /** Saldo estimado en pesos de cada día ("yyyy-MM-dd"); los días sin dato no muestran nada. */
-  saldos?: Map<string, number>;
+  /** Saldo en pesos de cada día ("yyyy-MM-dd"): real si el día ya cerró, estimado desde hoy. */
+  saldos?: Map<string, SaldoDia>;
 }) {
   const celdas = diasDelMes(mes);
   // diaSemana: 0 = domingo; en la grilla el lunes va primero.
@@ -68,7 +68,7 @@ export default function CalendarioMes({
           `${c.numero}`,
           otras ? `${otras} ${otras === 1 ? "previsión" : "previsiones"}` : "",
           sueldo ? (sueldo.cumplida ? "sueldo cobrado" : "sueldo previsto") : "",
-          saldo != null ? `saldo estimado ${formatMonedaCompact(saldo, "ARS")}` : "",
+          saldo ? `saldo ${saldo.real ? "real" : "estimado"} ${formatMonedaCompact(saldo.saldo, "ARS")}` : "",
         ]
           .filter(Boolean)
           .join(", ");
@@ -102,10 +102,10 @@ export default function CalendarioMes({
               aria-hidden
               className={cn(
                 "max-w-full truncate text-[10px] font-normal leading-none",
-                saldo == null ? "invisible" : saldo < 0 ? "text-rose-400" : "text-subtle",
+                saldo == null ? "invisible" : saldo.saldo < 0 ? "text-rose-400" : saldo.real ? "text-zinc-200" : "text-subtle italic",
               )}
             >
-              {saldo == null ? "·" : abreviarMonto(saldo)}
+              {saldo == null ? "·" : abreviarMonto(saldo.saldo)}
             </span>
           </button>
         );

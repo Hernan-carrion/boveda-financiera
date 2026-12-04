@@ -13,6 +13,8 @@ import {
   proyectarSaldo,
   realDelMes,
   saldoPorDia,
+  saldoRealPorDia,
+  saldosDelCalendario,
   sueldoDiarioEnMes,
   suscripcionesEnMes,
   tarjetasEnMes,
@@ -751,5 +753,147 @@ describe("saldoPorDia (saldo estimado de cada día)", () => {
     const m = saldoPorDia(datos(), ctas, feb, hoy);
     assert.equal(m.get("2027-02-28"), 48500);
     assert.equal(m.has("2027-02-29"), false);
+  });
+});
+
+describe("saldoRealPorDia (saldo real de los días cerrados)", () => {
+  const hoy = new Date(2026, 11, 4, 12); // viernes 4
+  const tx = (dia: number, extra: Partial<Transaccion> = {}): Transaccion => ({
+    id: dia * 100 + Math.floor(Math.random() * 99),
+    cuenta_id: 1,
+    tipo: "egreso",
+    monto: 1000,
+    moneda: "ARS",
+    categoria: "Comida",
+    descripcion: "x",
+    fecha: new Date(2026, 11, dia, 15).toISOString(),
+    ...extra,
+  });
+  const ctas = [cuenta({ saldo: 48500 })];
+
+  test("sin movimientos todos los días cerrados valen lo mismo que hoy; hoy y después no se calculan", () => {
+    const m = saldoRealPorDia(ctas, [], dic, hoy);
+    assert.deepEqual([...m.keys()], ["2026-12-01", "2026-12-02", "2026-12-03"]);
+    assert.deepEqual([...m.values()], [48500, 48500, 48500]);
+  });
+
+  test("un gasto registrado le resta al saldo desde su día: antes de ese día había más", () => {
+    const m = saldoRealPorDia(ctas, [tx(2, { monto: 5000 })], dic, hoy);
+    assert.equal(m.get("2026-12-01"), 53500);
+    assert.equal(m.get("2026-12-02"), 48500);
+    assert.equal(m.get("2026-12-03"), 48500);
+  });
+
+  test("un gasto de hoy no estaba en el saldo de ayer: ayer había más", () => {
+    // gasto de hoy: ayer había 1000 más que ahora
+    const m = saldoRealPorDia(ctas, [tx(4, { monto: 1000 })], dic, hoy);
+    assert.equal(m.get("2026-12-03"), 49500);
+  });
+
+  test("un ingreso extra suma desde su día", () => {
+    const m = saldoRealPorDia(ctas, [tx(3, { tipo: "ingreso", monto: 20000 })], dic, hoy);
+    assert.equal(m.get("2026-12-02"), 28500);
+    assert.equal(m.get("2026-12-03"), 48500);
+  });
+
+  test("devolución suma y préstamo resta, igual que en el saldo de la cuenta", () => {
+    const m = saldoRealPorDia(
+      ctas,
+      [tx(2, { tipo: "devolucion", monto: 3000 }), tx(3, { tipo: "prestamo", monto: 2000 })],
+      dic,
+      hoy,
+    );
+    assert.equal(m.get("2026-12-01"), 48500 - 3000 + 2000);
+    assert.equal(m.get("2026-12-02"), 48500 + 2000);
+    assert.equal(m.get("2026-12-03"), 48500);
+  });
+
+  test("ignora eliminados, otras monedas y cuentas que no son en pesos", () => {
+    const usd = cuenta({ id: 2, moneda: "USD", saldo: 100 });
+    const m = saldoRealPorDia(
+      [...ctas, usd],
+      [
+        tx(2, { eliminado: true, monto: 9999 }),
+        tx(2, { moneda: "USD", monto: 50 }),
+        tx(2, { cuenta_id: 2, moneda: "USD", monto: 50 }),
+        tx(2, { cuenta_id: 77, monto: 8888 }),
+      ],
+      dic,
+      hoy,
+    );
+    assert.equal(m.get("2026-12-01"), 48500);
+  });
+
+  test("varias cuentas en pesos se suman", () => {
+    const m = saldoRealPorDia(
+      [cuenta({ id: 1, saldo: 10000 }), cuenta({ id: 2, saldo: 5000 })],
+      [tx(2, { cuenta_id: 2, monto: 500 })],
+      dic,
+      hoy,
+    );
+    assert.equal(m.get("2026-12-01"), 15500);
+    assert.equal(m.get("2026-12-02"), 15000);
+  });
+
+  test("un mes pasado se calcula completo y un mes futuro queda vacío", () => {
+    const nov = saldoRealPorDia(ctas, [tx(2, { monto: 5000 })], { year: 2026, month: 10 }, hoy);
+    assert.equal(nov.size, 30);
+    assert.equal(nov.get("2026-11-30"), 53500);
+    assert.equal(saldoRealPorDia(ctas, [], { year: 2027, month: 0 }, hoy).size, 0);
+  });
+
+  test("sin cuentas en pesos no hay saldo", () => {
+    assert.equal(saldoRealPorDia([cuenta({ moneda: "USD" })], [], dic, hoy).size, 0);
+  });
+
+  test("una fecha ilegible se ignora en vez de romper", () => {
+    const m = saldoRealPorDia(ctas, [tx(2, { fecha: "no-es-fecha", monto: 5000 })], dic, hoy);
+    assert.equal(m.get("2026-12-01"), 48500);
+  });
+});
+
+describe("saldosDelCalendario (real hasta ayer, estimado desde hoy)", () => {
+  const hoy = new Date(2026, 11, 4, 12);
+  const ctas = [cuenta({ saldo: 48500 })];
+  const gastoReal: Transaccion = {
+    id: 1,
+    cuenta_id: 1,
+    tipo: "egreso",
+    monto: 5000,
+    moneda: "ARS",
+    categoria: "Comida",
+    descripcion: "x",
+    fecha: new Date(2026, 11, 2, 15).toISOString(),
+  };
+
+  test("marca como real los días anteriores a hoy y como estimado hoy y los siguientes", () => {
+    const m = saldosDelCalendario(
+      datos({ previsiones: [prev({ id: 5, fecha: "2026-12-10", monto: 8500 })] }),
+      ctas,
+      [gastoReal],
+      dic,
+      hoy,
+    );
+    assert.deepEqual(m.get("2026-12-01"), { saldo: 53500, real: true });
+    assert.deepEqual(m.get("2026-12-03"), { saldo: 48500, real: true });
+    assert.deepEqual(m.get("2026-12-04"), { saldo: 48500, real: false });
+    assert.deepEqual(m.get("2026-12-10"), { saldo: 40000, real: false });
+    assert.equal(m.size, 31);
+  });
+
+  test("un mes pasado es todo real y un mes futuro todo estimado", () => {
+    const nov = saldosDelCalendario(datos(), ctas, [], { year: 2026, month: 10 }, hoy);
+    assert.ok([...nov.values()].every((d) => d.real));
+    const ene = saldosDelCalendario(datos(), ctas, [], { year: 2027, month: 0 }, hoy);
+    assert.equal(ene.size, 31);
+    assert.ok([...ene.values()].every((d) => !d.real));
+  });
+
+  test("un gasto registrado hoy baja el saldo estimado de hoy en adelante (ya está en la cuenta)", () => {
+    const despues = [cuenta({ saldo: 48500 - 3000 })];
+    const m = saldosDelCalendario(datos(), despues, [{ ...gastoReal, monto: 3000, fecha: new Date(2026, 11, 4, 9).toISOString() }], dic, hoy);
+    assert.equal(m.get("2026-12-03")?.saldo, 48500); // al cierre de ayer todavía no había gastado
+    assert.equal(m.get("2026-12-04")?.saldo, 45500);
+    assert.equal(m.get("2026-12-31")?.saldo, 45500);
   });
 });

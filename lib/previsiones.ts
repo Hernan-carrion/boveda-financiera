@@ -534,6 +534,80 @@ export function saldoPorDia(
   return out;
 }
 
+/** Saldo de un día del calendario: `real` si el día ya cerró, estimado si es hoy o futuro. */
+export interface SaldoDia {
+  saldo: number;
+  real: boolean;
+}
+
+/** Efecto de un movimiento sobre el saldo de su cuenta (el mismo signo que usa `actions.ts`). */
+const efectoEnSaldo = (t: Transaccion): number =>
+  t.tipo === "ingreso" || t.tipo === "devolucion" ? Math.abs(t.monto) : -Math.abs(t.monto);
+
+/**
+ * Saldo REAL en pesos al cierre de cada día ya terminado del mes `key` (los
+ * anteriores a hoy), reconstruido hacia atrás: lo que hay hoy en las cuentas
+ * menos lo que se movió DESPUÉS de ese día. Así cada gasto o ingreso
+ * registrado (un ingreso extra por fuera del sueldo incluido) queda reflejado
+ * en el día en que ocurrió. Los movimientos borrados y los de otras monedas
+ * no cuentan; el día se toma en hora local. Sin cuentas en pesos no hay saldo.
+ */
+export function saldoRealPorDia(
+  cuentas: Cuenta[],
+  transacciones: Transaccion[],
+  key: MonthKey,
+  hoy: Date = new Date(),
+): Map<string, number> {
+  const out = new Map<string, number>();
+  const enPesos = cuentas.filter((c) => c.moneda === "ARS" && c.id != null);
+  if (enPesos.length === 0) return out;
+  const ids = new Set(enPesos.map((c) => c.id));
+
+  const hoyIso = fechaIso(hoy.getFullYear(), hoy.getMonth(), hoy.getDate());
+  const movimientos: { fecha: string; delta: number }[] = [];
+  for (const t of transacciones) {
+    if (t.eliminado || t.moneda !== "ARS" || !ids.has(t.cuenta_id)) continue;
+    const d = new Date(t.fecha);
+    if (Number.isNaN(d.getTime())) continue;
+    movimientos.push({ fecha: fechaIso(d.getFullYear(), d.getMonth(), d.getDate()), delta: efectoEnSaldo(t) });
+  }
+
+  const dias = diasEnMes(key.year, key.month);
+  const fechas: string[] = [];
+  for (let dia = 1; dia <= dias; dia++) {
+    const fecha = fechaIso(key.year, key.month, dia);
+    if (fecha < hoyIso) fechas.push(fecha);
+  }
+  const actual = enPesos.reduce((s, c) => s + (c.saldo || 0), 0);
+  for (const fecha of fechas) {
+    const despues = movimientos.reduce((s, m) => (m.fecha > fecha ? s + m.delta : s), 0);
+    out.set(fecha, actual - despues);
+  }
+  return out;
+}
+
+/**
+ * Saldo de cada día del mes para mostrar en el calendario: real para los días
+ * que ya cerraron (con los movimientos que cargaste) y estimado desde hoy
+ * (lo que hay en las cuentas más lo previsto que falta).
+ */
+export function saldosDelCalendario(
+  datos: DatosCalendario,
+  cuentas: Cuenta[],
+  transacciones: Transaccion[],
+  key: MonthKey,
+  hoy: Date = new Date(),
+): Map<string, SaldoDia> {
+  const out = new Map<string, SaldoDia>();
+  for (const [fecha, saldo] of saldoRealPorDia(cuentas, transacciones, key, hoy)) {
+    out.set(fecha, { saldo, real: true });
+  }
+  for (const [fecha, saldo] of saldoPorDia(datos, cuentas, key, hoy)) {
+    out.set(fecha, { saldo, real: false });
+  }
+  return out;
+}
+
 export interface RealDelMes {
   gastos: number;
   ingresos: number;

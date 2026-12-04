@@ -110,6 +110,9 @@ create table if not exists public.presupuestos (
   last_updated text
 );
 
+-- Borrado lógico: un borrado físico no se sincroniza (la sync sólo hace upsert).
+alter table public.presupuestos add column if not exists eliminado boolean default false;
+
 create table if not exists public.suscripciones (
   id                    bigint primary key,
   descripcion           text,
@@ -136,6 +139,8 @@ create table if not exists public.metas_ahorro (
   color_hex      text,
   last_updated   text
 );
+
+alter table public.metas_ahorro add column if not exists eliminado boolean default false;
 
 create table if not exists public.configuracion (
   id           bigint primary key,

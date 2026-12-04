@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { Plus, PiggyBank, Trash2 } from "lucide-react";
+import { borrarMeta } from "@/lib/presupuestosActions";
 import { bovedaDB, type Moneda } from "@/lib/db";
 import { getCotizacionUSD } from "@/lib/config";
 import { progresoMeta } from "@/lib/patrimonio";
@@ -20,7 +21,7 @@ const COLORES = [
 ];
 
 export default function MetasPage() {
-  const metas = useLiveQuery(() => bovedaDB.metas_ahorro.toArray(), []);
+  const metas = useLiveQuery(() => bovedaDB.metas_ahorro.filter((m) => !m.eliminado).toArray(), []);
   const cuentas = useLiveQuery(() => bovedaDB.cuentas.toArray(), []);
   const cotizacion = useLiveQuery(() => getCotizacionUSD(), []);
 
@@ -66,9 +67,7 @@ export default function MetasPage() {
                     </div>
                     <button
                       type="button"
-                      onClick={() =>
-                        meta.id != null && bovedaDB.metas_ahorro.delete(meta.id)
-                      }
+                      onClick={() => meta.id != null && void borrarMeta(meta.id)}
                       className="text-subtle transition-colors hover:text-red-400"
                       aria-label="Borrar meta"
                     >

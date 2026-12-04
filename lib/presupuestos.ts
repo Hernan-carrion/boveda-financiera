@@ -47,7 +47,7 @@ export function calcularAvances(
   const ref = new Date(y, (m || 1) - 1, 15);
 
   return presupuestos
-    .filter((p) => p.mes === mes)
+    .filter((p) => !p.eliminado && p.mes === mes)
     .map((p) => {
       const gastado = transacciones
         .filter(
@@ -79,6 +79,6 @@ export function totalPresupuestado(
   moneda: Moneda,
 ): number {
   return presupuestos
-    .filter((p) => p.mes === mes && p.moneda === moneda)
+    .filter((p) => !p.eliminado && p.mes === mes && p.moneda === moneda)
     .reduce((s, p) => s + (p.monto_limite || 0), 0);
 }

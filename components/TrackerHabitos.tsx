@@ -67,6 +67,14 @@ export default function TrackerHabitos({
       }
       const fija = cont.querySelector("thead th")?.getBoundingClientRect().width ?? 0;
       const izq = col.getBoundingClientRect().left - cont.getBoundingClientRect().left;
+      // Posición de la columna dentro del contenido, sin importar el scroll actual.
+      const izqContenido = izq + cont.scrollLeft;
+      if (izqContenido + col.clientWidth <= cont.clientWidth) {
+        // Ya se ve sin desplazar (principios de mes): no mover, así no queda
+        // la primera celda cortada debajo de la columna de nombres.
+        cont.scrollLeft = 0;
+        return;
+      }
       const centro = izq - fija - (cont.clientWidth - fija) / 2 + col.clientWidth / 2;
       cont.scrollLeft = Math.max(0, cont.scrollLeft + centro);
     };

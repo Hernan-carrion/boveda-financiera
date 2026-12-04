@@ -30,7 +30,7 @@ export default function FilaOcurrencia({
   onCumplida: (o: Ocurrencia, cumplida: boolean) => void;
 }) {
   const manual = o.origen === "manual";
-  const sePuedeTildar = manual && !o.repite && o.tipo !== "nota";
+  const sePuedeTildar = manual && o.tipo !== "nota";
   const color = COLOR_TIPO[o.tipo];
 
   return (

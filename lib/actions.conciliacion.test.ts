@@ -82,6 +82,17 @@ describe("registrar un gasto o ingreso cumple la previsión que lo anticipaba", 
     assert.equal(await cumplida(id), false);
   });
 
+  test("una previsión mensual se cumple sólo en la ocurrencia de este mes", async () => {
+    const id = await previsionar({ repetir: "mensual", fecha: "2026-01-" + hoy.slice(8) });
+    await registrarTransaccion(gasto());
+    const p = await bovedaDB.previsiones.get(id);
+    assert.deepEqual(p?.cumplidas_meses, [hoy.slice(0, 7)]);
+    assert.notEqual(p?.cumplida, true);
+    // El mismo gasto otra vez ya no encuentra nada que cumplir este mes.
+    await registrarTransaccion(gasto());
+    assert.deepEqual((await bovedaDB.previsiones.get(id))?.cumplidas_meses, [hoy.slice(0, 7)]);
+  });
+
   test("sin previsiones el movimiento se registra igual", async () => {
     await ponerSaldo(MP, 5000);
     await registrarTransaccion(gasto({ monto: 1000 }));

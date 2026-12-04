@@ -77,6 +77,23 @@ describe("editar, cumplir y borrar", () => {
     assert.equal((await bovedaDB.previsiones.get(id))?.cumplida, false);
   });
 
+  test("una previsión que se repite se cumple mes a mes", async () => {
+    const id = await crearPrevision({ ...base, repetir: "mensual" });
+    await marcarPrevisionCumplida(id, true, "2026-12");
+    await marcarPrevisionCumplida(id, true, "2027-01");
+    await marcarPrevisionCumplida(id, true, "2026-12"); // repetir no duplica
+    let p = await bovedaDB.previsiones.get(id);
+    assert.deepEqual(p?.cumplidas_meses, ["2026-12", "2027-01"]);
+    assert.notEqual(p?.cumplida, true, "no usa el flag de las que no se repiten");
+    await marcarPrevisionCumplida(id, false, "2026-12");
+    p = await bovedaDB.previsiones.get(id);
+    assert.deepEqual(p?.cumplidas_meses, ["2027-01"]);
+  });
+
+  test("marcar cumplida una id que no existe no rompe", async () => {
+    await marcarPrevisionCumplida(987654321, true, "2026-12");
+  });
+
   test("borrar es lógico: la fila queda con eliminado=true", async () => {
     const id = await crearPrevision(base);
     await borrarPrevision(id);

@@ -42,6 +42,9 @@ create table if not exists public.transacciones (
 alter table public.transacciones add column if not exists reintegrable boolean default false;
 alter table public.transacciones add column if not exists reintegrado  boolean default false;
 alter table public.transacciones add column if not exists eliminado    boolean default false;
+-- Previsión que cumplió este movimiento (y su mes si se repite): borrarlo la reabre.
+alter table public.transacciones add column if not exists prevision_id      bigint;
+alter table public.transacciones add column if not exists prevision_periodo text;
 
 create table if not exists public.tarjetas (
   id              bigint primary key,

@@ -51,6 +51,13 @@ export interface Transaccion extends Sincronizable {
    * cálculos. La UI nunca borra físicamente un movimiento.
    */
   eliminado?: boolean;
+  /**
+   * Si este movimiento cumplió una previsión (a mano o por conciliación
+   * automática), cuál: así borrar el movimiento la vuelve a dejar pendiente.
+   */
+  prevision_id?: number | null;
+  /** Mes ("yyyy-MM") de la ocurrencia cumplida, para las previsiones que se repiten. */
+  prevision_periodo?: string | null;
 }
 
 export interface Tarjeta extends Sincronizable {

@@ -14,6 +14,7 @@ import { alternarDiaSinSueldo, getSueldoDiarioConfig, setSueldoDomingos } from "
 import {
   agruparPorDia,
   compararMes,
+  diasConSueldoCobrado,
   diaConSueldoAutomatico,
   esOcurrenciaSueldo,
   fechaIso,
@@ -84,8 +85,9 @@ export default function CalendarioPage() {
       deudas: deudas ?? [],
       sueldoDiario,
       feriados: FERIADOS,
+      diasConSueldoCobrado: diasConSueldoCobrado(transacciones ?? []),
     }),
-    [previsiones, suscripciones, tarjetas, deudas, sueldoDiario],
+    [previsiones, suscripciones, tarjetas, deudas, sueldoDiario, transacciones],
   );
 
   const ocurrencias = useMemo(() => ocurrenciasDelMes(datos, mes), [datos, mes]);

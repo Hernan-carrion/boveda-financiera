@@ -1,0 +1,105 @@
+import "./test-support/entorno";
+import { beforeEach, describe, test } from "node:test";
+import assert from "node:assert/strict";
+import { MP, ponerSaldo, reiniciarBase, saldo } from "./test-support/baseLimpia";
+import { bovedaDB, type Prevision } from "./db";
+import type { ResultadoGasto } from "./categorizer";
+import { cobrarIngresoExtra, cobrarSueldo, registrarTransaccion } from "./actions";
+import { fechaIso } from "./previsiones";
+
+beforeEach(reiniciarBase);
+
+const ahora = new Date();
+const hoy = fechaIso(ahora.getFullYear(), ahora.getMonth(), ahora.getDate());
+
+async function previsionar(extra: Partial<Prevision> = {}): Promise<number> {
+  return Number(
+    await bovedaDB.previsiones.add({
+      tipo: "gasto",
+      titulo: "Alquiler",
+      fecha: hoy,
+      monto: 30000,
+      moneda: "ARS",
+      repetir: "ninguna",
+      cumplida: false,
+      ...extra,
+    }),
+  );
+}
+const cumplida = async (id: number) => !!(await bovedaDB.previsiones.get(id))?.cumplida;
+
+const gasto = (extra: Partial<ResultadoGasto> = {}): ResultadoGasto => ({
+  monto: 30000,
+  moneda: "ARS",
+  cuenta: "Mercado Pago",
+  tipo: "egreso",
+  categoria: "Hogar",
+  descripcion: "alquiler",
+  textoOriginal: "alquiler 30000",
+  reintegrable: false,
+  ...extra,
+});
+
+describe("registrar un gasto o ingreso cumple la previsión que lo anticipaba", () => {
+  test("un gasto del mismo monto tilda la previsión de gasto y el saldo baja una sola vez", async () => {
+    await ponerSaldo(MP, 100000);
+    const id = await previsionar();
+    await registrarTransaccion(gasto());
+    assert.equal(await cumplida(id), true);
+    assert.equal(await saldo(MP), 70000);
+  });
+
+  test("un gasto de otro monto no toca la previsión", async () => {
+    const id = await previsionar();
+    await registrarTransaccion(gasto({ monto: 1500 }));
+    assert.equal(await cumplida(id), false);
+  });
+
+  test("un ingreso no cumple una previsión de gasto, y sí una de ingreso", async () => {
+    const g = await previsionar();
+    const i = await previsionar({ tipo: "ingreso", titulo: "Venta", monto: 30000 });
+    await registrarTransaccion(gasto({ tipo: "ingreso" }));
+    assert.equal(await cumplida(g), false);
+    assert.equal(await cumplida(i), true);
+  });
+
+  test("un préstamo o una devolución no concilian nada", async () => {
+    const id = await previsionar();
+    await registrarTransaccion(gasto({ tipo: "prestamo" }));
+    assert.equal(await cumplida(id), false);
+  });
+
+  test("tilda una sola previsión aunque haya dos iguales", async () => {
+    const a = await previsionar();
+    const b = await previsionar();
+    await registrarTransaccion(gasto());
+    assert.deepEqual([await cumplida(a), await cumplida(b)], [true, false]);
+  });
+
+  test("una previsión que se repite no se tilda", async () => {
+    const id = await previsionar({ repetir: "mensual" });
+    await registrarTransaccion(gasto());
+    assert.equal(await cumplida(id), false);
+  });
+
+  test("sin previsiones el movimiento se registra igual", async () => {
+    await ponerSaldo(MP, 5000);
+    await registrarTransaccion(gasto({ monto: 1000 }));
+    assert.equal(await saldo(MP), 4000);
+  });
+});
+
+describe("cobrar el sueldo o un ingreso extra también concilia", () => {
+  test("cobrarSueldo tilda el sueldo previsto del mismo monto", async () => {
+    const id = await previsionar({ tipo: "ingreso", titulo: "Sueldo", monto: 40000 });
+    await cobrarSueldo(40000);
+    assert.equal(await cumplida(id), true);
+    assert.equal(await saldo(MP), 40000);
+  });
+
+  test("cobrarIngresoExtra tilda el ingreso previsto del mismo monto", async () => {
+    const id = await previsionar({ tipo: "ingreso", titulo: "Comisión", monto: 12000 });
+    await cobrarIngresoExtra("Comisiones", 12000);
+    assert.equal(await cumplida(id), true);
+  });
+});

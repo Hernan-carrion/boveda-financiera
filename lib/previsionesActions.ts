@@ -1,5 +1,5 @@
 import { bovedaDB, type Moneda, type RepeticionPrevision, type TipoPrevision } from "./db";
-import { TITULO_SUELDO } from "./previsiones";
+import { TITULO_SUELDO, fechaIso, previsionParaConciliar } from "./previsiones";
 
 /**
  * Acciones del calendario de previsiones. Una previsión es sólo una nota con
@@ -171,4 +171,28 @@ export async function registrarPrevisionComoMovimiento(
       return Number(transaccionId);
     },
   );
+}
+
+/**
+ * Tilda como cumplida la previsión que corresponde a un movimiento recién
+ * registrado (mismo tipo, moneda y monto, fecha cercana), para que el saldo
+ * estimado no la reste otra vez: ya está en la cuenta. Hay que llamarla dentro
+ * de la misma transacción de Dexie que registra el movimiento, con
+ * `bovedaDB.previsiones` entre las tablas. Devuelve la previsión tildada.
+ */
+export async function conciliarPrevision(mov: {
+  tipo: "egreso" | "ingreso";
+  moneda: Moneda;
+  monto: number;
+}): Promise<number | null> {
+  const ahora = new Date();
+  const p = previsionParaConciliar(await bovedaDB.previsiones.toArray(), {
+    tipo: mov.tipo === "egreso" ? "gasto" : "ingreso",
+    moneda: mov.moneda,
+    monto: mov.monto,
+    fecha: fechaIso(ahora.getFullYear(), ahora.getMonth(), ahora.getDate()),
+  });
+  if (p?.id == null) return null;
+  await bovedaDB.previsiones.update(p.id, { cumplida: true });
+  return p.id;
 }

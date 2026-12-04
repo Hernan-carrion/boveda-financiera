@@ -12,6 +12,8 @@ import {
   proximasOcurrencias,
   proyectarSaldo,
   realDelMes,
+  diasConSueldoCobrado,
+  previsionParaConciliar,
   saldoPorDia,
   saldoRealPorDia,
   saldosDelCalendario,
@@ -895,5 +897,85 @@ describe("saldosDelCalendario (real hasta ayer, estimado desde hoy)", () => {
     assert.equal(m.get("2026-12-03")?.saldo, 48500); // al cierre de ayer todavía no había gastado
     assert.equal(m.get("2026-12-04")?.saldo, 45500);
     assert.equal(m.get("2026-12-31")?.saldo, 45500);
+  });
+});
+
+describe("previsionParaConciliar (qué previsión cumple un movimiento)", () => {
+  const p = (extra: Partial<Prevision>): Prevision => prev({ id: 1, fecha: "2026-12-10", monto: 30000, ...extra });
+  const mov = { tipo: "gasto" as const, moneda: "ARS" as const, monto: 30000, fecha: "2026-12-10" };
+
+  test("encuentra la previsión de mismo tipo, moneda y monto", () => {
+    assert.equal(previsionParaConciliar([p({ id: 7 })], mov)?.id, 7);
+  });
+  test("exige el mismo monto, tipo y moneda", () => {
+    assert.equal(previsionParaConciliar([p({ monto: 30001 })], mov), undefined);
+    assert.equal(previsionParaConciliar([p({ tipo: "ingreso" })], mov), undefined);
+    assert.equal(previsionParaConciliar([p({ moneda: "USD" })], mov), undefined);
+    assert.equal(previsionParaConciliar([p({ tipo: "ahorro" })], mov), undefined);
+  });
+  test("ignora las cumplidas, las borradas y las que se repiten", () => {
+    assert.equal(previsionParaConciliar([p({ cumplida: true })], mov), undefined);
+    assert.equal(previsionParaConciliar([p({ eliminado: true })], mov), undefined);
+    assert.equal(previsionParaConciliar([p({ repetir: "mensual" })], mov), undefined);
+  });
+  test("acepta hasta 10 días de diferencia, antes o después, y no más", () => {
+    assert.equal(previsionParaConciliar([p({ fecha: "2026-12-20" })], mov)?.id, 1);
+    assert.equal(previsionParaConciliar([p({ fecha: "2026-11-30" })], mov)?.id, 1);
+    assert.equal(previsionParaConciliar([p({ fecha: "2026-12-21" })], mov), undefined);
+    assert.equal(previsionParaConciliar([p({ fecha: "2026-11-29" })], mov), undefined);
+  });
+  test("con varias elige la más cercana en fecha y, si empatan, la de menor id", () => {
+    const lejos = p({ id: 1, fecha: "2026-12-18" });
+    const cerca = p({ id: 2, fecha: "2026-12-11" });
+    assert.equal(previsionParaConciliar([lejos, cerca], mov)?.id, 2);
+    assert.equal(previsionParaConciliar([p({ id: 9 }), p({ id: 4 })], mov)?.id, 4);
+  });
+  test("cruza el cambio de año sin romperse", () => {
+    const m = { ...mov, fecha: "2027-01-02" };
+    assert.equal(previsionParaConciliar([p({ fecha: "2026-12-28" })], m)?.id, 1);
+  });
+});
+
+describe("sueldo ya cobrado (no se suma dos veces)", () => {
+  const cfg: ConfigSueldoDiario = { monto: 40000, domingos: true, diasLibres: [], feriados: [], feriadosTrabajados: [] };
+  const hoy = new Date(2026, 11, 4, 12);
+  const sueldo = (dia: number, extra: Partial<Transaccion> = {}): Transaccion => ({
+    id: dia,
+    cuenta_id: 1,
+    tipo: "ingreso",
+    monto: 40000,
+    moneda: "ARS",
+    categoria: "Sueldo",
+    descripcion: "Cobro de sueldo",
+    fecha: new Date(2026, 11, dia, 18).toISOString(),
+    ...extra,
+  });
+
+  test("diasConSueldoCobrado toma sólo ingresos de la categoría Sueldo en pesos, sin eliminados ni repetidos", () => {
+    const dias = diasConSueldoCobrado([
+      sueldo(4),
+      sueldo(4, { id: 99 }),
+      sueldo(3, { eliminado: true }),
+      sueldo(2, { categoria: "Comisión" }),
+      sueldo(1, { tipo: "egreso" }),
+      sueldo(5, { moneda: "USD" }),
+      sueldo(6, { fecha: "no-es-fecha" }),
+    ]);
+    assert.deepEqual(dias, ["2026-12-04"]);
+  });
+
+  test("el sueldo automático de un día ya cobrado cuenta como cumplido; los demás siguen pendientes", () => {
+    const o = sueldoDiarioEnMes(cfg, dic, hoy, ["2026-12-04"]);
+    assert.equal(o.find((x) => x.fecha === "2026-12-04")?.cumplida, true);
+    assert.equal(o.find((x) => x.fecha === "2026-12-05")?.cumplida, false);
+  });
+
+  test("el saldo estimado no suma el sueldo de hoy si ya lo cobraste (ya está en la cuenta)", () => {
+    const ctas = [cuenta({ saldo: 88500 })];
+    const sin = saldoPorDia(datos({ sueldoDiario: cfg }), ctas, dic, hoy);
+    const con = saldoPorDia(datos({ sueldoDiario: cfg, diasConSueldoCobrado: ["2026-12-04"] }), ctas, dic, hoy);
+    assert.equal(sin.get("2026-12-04"), 128500); // 88.500 + el sueldo de hoy otra vez
+    assert.equal(con.get("2026-12-04"), 88500);
+    assert.equal(con.get("2026-12-05"), 128500);
   });
 });

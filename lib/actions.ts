@@ -1343,6 +1343,13 @@ export async function cerrarInversion(id: number) {
   return bovedaDB.inversiones.update(id, { estado: "cerrada" });
 }
 
+/**
+ * Borrado lógico: `inversiones` se sincroniza con upsert, así que borrar la
+ * fila no llegaría a la nube y el próximo pull la resucitaría.
+ */
 export async function borrarInversion(id: number) {
-  return bovedaDB.inversiones.delete(id);
+  await bovedaDB.inversiones.update(id, {
+    eliminado: true,
+    last_updated: new Date().toISOString(),
+  });
 }

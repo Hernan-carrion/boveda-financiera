@@ -12,6 +12,7 @@ import {
   registrarDevolucionPrestamo,
   registrarPrestamo,
 } from "./actions";
+import { leerInversiones } from "./inversiones";
 
 beforeEach(reiniciarBase);
 
@@ -333,15 +334,52 @@ describe("inversiones", () => {
   });
 
   // `inversiones` se sincroniza con upsert: un borrado físico no llega a la nube
-  // y el próximo pull resucita la fila (la regla del proyecto: nunca borrar filas
-  // sincronizadas). Hoy la tabla ni siquiera tiene un campo `eliminado`.
-  test(
-    "borrarInversion no borra físicamente la fila (la sync la resucitaría)",
-    { todo: "borrarInversion hace bovedaDB.inversiones.delete(); Inversion no tiene `eliminado`" },
-    async () => {
-      const id = Number(await registrarCompraDolares({ tipo: "MEP", capitalUsd: 10, cotizacionCompra: 1000 }));
+  // y el próximo pull resucita la fila (regla del proyecto: nunca borrar filas
+  // sincronizadas). Por eso el borrado es lógico (`eliminado`).
+  describe("borrarInversion", () => {
+    const comprar = async (capitalUsd = 10) =>
+      Number(await registrarCompraDolares({ tipo: "MEP", capitalUsd, cotizacionCompra: 1000 }));
+
+    test("no borra físicamente la fila: la marca eliminada", async () => {
+      const id = await comprar();
       await borrarInversion(id);
       assert.equal(await bovedaDB.inversiones.count(), 1);
-    },
-  );
+      assert.equal((await bovedaDB.inversiones.get(id))?.eliminado, true);
+    });
+
+    test("renueva last_updated para que el borrado le gane a la copia de la nube", async () => {
+      const id = await comprar();
+      const antes = (await bovedaDB.inversiones.get(id))?.last_updated;
+      await new Promise((r) => setTimeout(r, 5));
+      await borrarInversion(id);
+      const despues = (await bovedaDB.inversiones.get(id))?.last_updated;
+      assert.ok(antes && despues && despues > antes);
+    });
+
+    test("un id inexistente no hace nada ni crea filas", async () => {
+      await borrarInversion(31337);
+      assert.equal(await bovedaDB.inversiones.count(), 0);
+    });
+
+    test("borrar dos veces no falla", async () => {
+      const id = await comprar();
+      await borrarInversion(id);
+      await borrarInversion(id);
+      assert.equal((await bovedaDB.inversiones.get(id))?.eliminado, true);
+    });
+  });
+
+  describe("leerInversiones", () => {
+    test("devuelve las inversiones, la más nueva primero, sin las eliminadas", async () => {
+      const a = Number(await registrarCompraDolares({ tipo: "MEP", capitalUsd: 10, cotizacionCompra: 1000 }));
+      const b = Number(await registrarCompraDolares({ tipo: "Blue", capitalUsd: 20, cotizacionCompra: 1100 }));
+      const c = Number(await registrarCompraDolares({ tipo: "CCL", capitalUsd: 30, cotizacionCompra: 1200 }));
+      await borrarInversion(b);
+      assert.deepEqual((await leerInversiones()).map((i) => i.id), [c, a]);
+    });
+
+    test("sin inversiones devuelve una lista vacía", async () => {
+      assert.deepEqual(await leerInversiones(), []);
+    });
+  });
 });

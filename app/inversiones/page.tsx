@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { ArrowRightLeft, Coins, Plus, X } from "lucide-react";
 import { bovedaDB } from "@/lib/db";
+import { leerInversiones } from "@/lib/inversiones";
 import {
   registrarCompraDolares,
   registrarCambioDivisa,
@@ -17,10 +18,7 @@ import { Card, SectionTitle, Field, EmptyState, inputCls, btnCls, PageHeader, Lo
 const TIPOS_DOLAR = ["MEP", "Blue", "CCL", "Oficial", "Cripto"];
 
 export default function InversionesPage() {
-  const inversiones = useLiveQuery(
-    () => bovedaDB.inversiones.reverse().toArray(),
-    [],
-  );
+  const inversiones = useLiveQuery(leerInversiones, []);
 
   const compras = useMemo(
     () => (inversiones ?? []).filter((i) => i.moneda === "USD"),

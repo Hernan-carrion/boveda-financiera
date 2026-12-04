@@ -5,6 +5,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { Download } from "lucide-react";
 import { toast } from "sonner";
 import { bovedaDB } from "@/lib/db";
+import { leerInversiones } from "@/lib/inversiones";
 import { transaccionesToCSV } from "@/lib/actions";
 import { getExpensesByCategory } from "@/lib/metrics";
 import {
@@ -25,7 +26,7 @@ export default function EstadisticasPage() {
     () => bovedaDB.transacciones.filter((t) => !t.eliminado).toArray(),
     [],
   );
-  const inversiones = useLiveQuery(() => bovedaDB.inversiones.toArray(), []);
+  const inversiones = useLiveQuery(leerInversiones, []);
   const [descargando, setDescargando] = useState(false);
 
   const cargando =

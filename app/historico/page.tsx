@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { TrendingUp, TrendingDown } from "lucide-react";
 import { bovedaDB } from "@/lib/db";
+import { leerInversiones } from "@/lib/inversiones";
 import {
   getAvailableMonths,
   getHistoricalSummary,
@@ -32,7 +33,7 @@ export default function HistoricoPage() {
     () => bovedaDB.transacciones.filter((t) => !t.eliminado).toArray(),
     [],
   );
-  const inversiones = useLiveQuery(() => bovedaDB.inversiones.toArray(), []);
+  const inversiones = useLiveQuery(leerInversiones, []);
 
   const [selected, setSelected] = useState<MonthKey>(() => monthKey());
 

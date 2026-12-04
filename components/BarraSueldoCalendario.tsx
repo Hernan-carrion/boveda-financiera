@@ -25,7 +25,7 @@ export default function BarraSueldoCalendario({
   /** Texto del campo; vacío = usar el monto configurado. */
   monto: string;
   onMonto: (valor: string) => void;
-  /** Sueldo guardado en Configuración (0 si no hay). */
+  /** Monto por defecto de cada cobro: lo que se cobra por día (0 si no hay). */
   montoConfigurado: number;
   resumen?: ResumenSueldos;
   /** Saldo en pesos a fin del mes que se ve, con todo lo previsto (undefined en meses pasados). */
@@ -72,36 +72,46 @@ export default function BarraSueldoCalendario({
               aria-label="Monto de cada cobro de sueldo"
             />
           </label>
-          <p className="text-xs text-subtle">Tocá los días que cobrás. Tocá de nuevo para quitarlo.</p>
+          <p className="text-xs text-subtle">
+            Tocá un día para fijar su monto (por ejemplo, medio turno). Tocá de nuevo para volver al automático.
+          </p>
         </div>
       ) : (
         <p className="text-xs text-subtle">
-          Marcá los días de cobro y mirá cómo cambia tu saldo estimado.
+          Cada día laboral suma tu sueldo por día solo. Marcá un día para ajustar su monto.
         </p>
       )}
 
       {/* Reserva siempre dos líneas: si crece al marcar el primer día, la grilla se corre bajo el dedo. */}
       <div className="min-h-9 text-xs text-muted sm:ml-auto sm:min-h-0 sm:text-right" role="status">
-        {resumen && resumen.cantidad > 0 ? (
-          <>
-            <p>
+        <p>
+          {resumen && resumen.cantidad > 0 ? (
+            <>
               <span className="font-medium text-emerald-300">
-                {resumen.cantidad} {resumen.cantidad === 1 ? "cobro" : "cobros"}
+                {resumen.cantidad} {resumen.cantidad === 1 ? "día ajustado" : "días ajustados"}
               </span>{" "}
               en {etiquetaMes} ·{" "}
               <span className="tabular-nums">{formatMonedaCompact(resumen.total, "ARS")}</span>
-            </p>
-            {saldoEstimado != null && (
-              <p>
-                Saldo estimado a fin de mes:{" "}
-                <span className="font-medium tabular-nums text-zinc-100">
-                  {formatMonedaCompact(saldoEstimado, "ARS")}
-                </span>
-              </p>
-            )}
-          </>
-        ) : (
-          <p>Todavía no marcaste cobros en {etiquetaMes}.</p>
+            </>
+          ) : montoConfigurado > 0 ? (
+            <>
+              Sueldo automático:{" "}
+              <span className="font-medium text-emerald-300 tabular-nums">
+                {formatMonedaCompact(montoConfigurado, "ARS")}
+              </span>{" "}
+              por día, lunes a sábado
+            </>
+          ) : (
+            <>Sin sueldo por día configurado.</>
+          )}
+        </p>
+        {saldoEstimado != null && (
+          <p>
+            Saldo estimado a fin de mes:{" "}
+            <span className="font-medium tabular-nums text-zinc-100">
+              {formatMonedaCompact(saldoEstimado, "ARS")}
+            </span>
+          </p>
         )}
       </div>
     </div>

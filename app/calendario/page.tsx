@@ -6,7 +6,7 @@ import { format } from "date-fns";
 import { es } from "date-fns/locale";
 import { Banknote } from "lucide-react";
 import { toast } from "sonner";
-import { getMontoSueldo } from "@/lib/config";
+import { getTarifasTurno } from "@/lib/config";
 import { bovedaDB, type Moneda, type Prevision } from "@/lib/db";
 import { formatMonthLabel, monthKey } from "@/lib/historical";
 import { mesVecino } from "@/lib/sueldo";
@@ -57,7 +57,10 @@ export default function CalendarioPage() {
   const [editando, setEditando] = useState<Prevision | null>(null);
   const [modoSueldo, setModoSueldo] = useState(false);
   const [montoSueldo, setMontoSueldo] = useState("");
-  const montoConfigurado = useLiveQuery(() => getMontoSueldo(), []);
+  const tarifas = useLiveQuery(() => getTarifasTurno(), []);
+  // Lo que se cobra por día trabajado: alimenta el sueldo diario automático y es
+  // el monto por defecto al marcar un cobro a mano.
+  const sueldoDiario = tarifas?.completo ?? 0;
 
   const previsiones = useLiveQuery(() => bovedaDB.previsiones.toArray(), []);
   const suscripciones = useLiveQuery(() => bovedaDB.suscripciones.toArray(), []);
@@ -75,8 +78,9 @@ export default function CalendarioPage() {
       suscripciones: suscripciones ?? [],
       tarjetas: tarjetas ?? [],
       deudas: deudas ?? [],
+      sueldoDiario,
     }),
-    [previsiones, suscripciones, tarjetas, deudas],
+    [previsiones, suscripciones, tarjetas, deudas, sueldoDiario],
   );
 
   const ocurrencias = useMemo(() => ocurrenciasDelMes(datos, mes), [datos, mes]);
@@ -109,8 +113,8 @@ export default function CalendarioPage() {
   };
 
   // Monto con el que se marcan los cobros: el que se escribió en la barra o, si
-  // no, el sueldo configurado en Configuración.
-  const montoACobrar = montoSueldo !== "" ? Number(montoSueldo) : (montoConfigurado ?? 0);
+  // no, lo que se cobra por día.
+  const montoACobrar = montoSueldo !== "" ? Number(montoSueldo) : sueldoDiario;
 
   async function tocarDia(fecha: string) {
     setElegido(fecha);
@@ -158,7 +162,7 @@ export default function CalendarioPage() {
           onAlternar={() => setModoSueldo((v) => !v)}
           monto={montoSueldo}
           onMonto={setMontoSueldo}
-          montoConfigurado={montoConfigurado ?? 0}
+          montoConfigurado={sueldoDiario}
           resumen={resumenDeSueldos}
           saldoEstimado={proyeccion.ARS?.saldoEstimado}
           etiquetaMes={etiquetaMes}

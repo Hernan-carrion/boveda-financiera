@@ -90,17 +90,42 @@ describe("procesarSuscripcionesVencidas", () => {
     assert.equal(t.categoria, "Suscripciones");
   });
 
-  // El formulario deja elegir hasta el día 31, pero en un mes de 30 días `diaHoy`
-  // nunca llega a 31: la suscripción no se cobra jamás ese mes. El calendario sí
-  // la ubica el último día del mes (previsiones.ts), así que los dos se contradicen.
-  test(
-    "una suscripción del día 31 se cobra el último día de un mes de 30 días",
-    { todo: "procesarSuscripcionesVencidas compara diaHoy < dia_cobro sin ajustar al último día del mes" },
-    async () => {
+  // El formulario deja elegir hasta el día 31; en un mes más corto el cobro cae el
+  // último día del mes, igual que en el calendario (previsiones.ts).
+  describe("día de cobro mayor al largo del mes", () => {
+    test("una suscripción del día 31 se cobra el 30 en un mes de 30 días", async () => {
       await nuevaSub({ dia_cobro: 31 });
+      assert.deepEqual(await procesarSuscripcionesVencidas(new Date(2026, 3, 29, 12)), []);
       assert.deepEqual(await procesarSuscripcionesVencidas(new Date(2026, 3, 30, 12)), ["Netflix"]);
-    },
-  );
+    });
+
+    test("en febrero común una del 29, 30 o 31 se cobra el 28", async () => {
+      await nuevaSub({ descripcion: "A", dia_cobro: 29 });
+      await nuevaSub({ descripcion: "B", dia_cobro: 30 });
+      await nuevaSub({ descripcion: "C", dia_cobro: 31 });
+      assert.deepEqual(await procesarSuscripcionesVencidas(new Date(2027, 1, 27, 12)), []);
+      assert.deepEqual(await procesarSuscripcionesVencidas(new Date(2027, 1, 28, 12)), ["A", "B", "C"]);
+    });
+
+    test("en febrero bisiesto una del 30 se cobra el 29, no el 28", async () => {
+      await nuevaSub({ dia_cobro: 30 });
+      assert.deepEqual(await procesarSuscripcionesVencidas(new Date(2028, 1, 28, 12)), []);
+      assert.deepEqual(await procesarSuscripcionesVencidas(new Date(2028, 1, 29, 12)), ["Netflix"]);
+    });
+
+    test("en un mes de 31 días la del 31 sigue cobrando el 31", async () => {
+      await nuevaSub({ dia_cobro: 31 });
+      assert.deepEqual(await procesarSuscripcionesVencidas(dic(30)), []);
+      assert.deepEqual(await procesarSuscripcionesVencidas(dic(31)), ["Netflix"]);
+    });
+
+    test("no la cobra dos veces si se vuelve a abrir la app ese mismo mes", async () => {
+      await nuevaSub({ dia_cobro: 31 });
+      await procesarSuscripcionesVencidas(new Date(2026, 3, 30, 12));
+      assert.deepEqual(await procesarSuscripcionesVencidas(new Date(2026, 3, 30, 18)), []);
+      assert.equal(await bovedaDB.transacciones.count(), 1);
+    });
+  });
 });
 
 describe("avisarSuscripcionesProximas", () => {
@@ -127,6 +152,17 @@ describe("avisarSuscripcionesProximas", () => {
     await nuevaSub({ dia_cobro: 2 });
     const r = await avisarSuscripcionesProximas(new Date(2026, 10, 30, 12));
     assert.equal(r.length, 1);
+  });
+
+  test("una del día 31 se avisa 2 días antes del último día de un mes de 30 días", async () => {
+    await nuevaSub({ dia_cobro: 31 });
+    assert.deepEqual(await avisarSuscripcionesProximas(new Date(2026, 3, 27, 12)), []);
+    assert.equal((await avisarSuscripcionesProximas(new Date(2026, 3, 28, 12))).length, 1);
+  });
+
+  test("en febrero común una del 30 se avisa el 26", async () => {
+    await nuevaSub({ dia_cobro: 30 });
+    assert.equal((await avisarSuscripcionesProximas(new Date(2027, 1, 26, 12))).length, 1);
   });
 
   test("no avisa lo que ya se cobró ese período, ni pausadas ni eliminadas", async () => {

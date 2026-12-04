@@ -23,6 +23,7 @@ import { montoRestante } from "./prestamos";
 import { calcularCuotas } from "./cuotas";
 import { getTarifasTurno } from "./config";
 import { avanzarSiVencida, diasHasta } from "./recordatorios";
+import { diasEnMes } from "./previsiones";
 
 /**
  * Todas las mutaciones pasan por acá para mantener consistente el saldo de
@@ -210,6 +211,15 @@ export async function reiniciarMovimientos() {
  * ahí el `ultimo_cobro_periodo` que acaba de dejar la primera y no duplica
  * el cobro.
  */
+/**
+ * Día del mes en que cae el cobro: el elegido, o el último día del mes si el
+ * mes es más corto (una suscripción del 31 cobra el 30 en abril y el 28 en
+ * febrero). Mismo criterio que el calendario (`suscripcionesEnMes`).
+ */
+function diaDeCobroEnMes(diaCobro: number, fecha: Date): number {
+  return Math.min(Math.max(1, diaCobro), diasEnMes(fecha.getFullYear(), fecha.getMonth()));
+}
+
 export async function procesarSuscripcionesVencidas(
   hoy: Date = new Date(),
 ): Promise<string[]> {
@@ -223,7 +233,7 @@ export async function procesarSuscripcionesVencidas(
 
   for (const sus of activas) {
     if (sus.id == null) continue;
-    if (diaHoy < sus.dia_cobro) continue;
+    if (diaHoy < diaDeCobroEnMes(sus.dia_cobro, hoy)) continue;
 
     const seCobro = await bovedaDB.transaction(
       "rw",
@@ -291,7 +301,7 @@ export async function avisarSuscripcionesProximas(
   const proximas: Suscripcion[] = [];
   for (const sus of activas) {
     if (sus.id == null) continue;
-    if (sus.dia_cobro !== diaObjetivo) continue;
+    if (diaDeCobroEnMes(sus.dia_cobro, enDosDias) !== diaObjetivo) continue;
 
     // Igual que en procesarSuscripcionesVencidas: relee y marca dentro de
     // una transacción para no duplicar el aviso si esta función se llama

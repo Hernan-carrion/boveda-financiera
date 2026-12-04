@@ -216,6 +216,9 @@ export function procesarTextoGasto(texto: string): ResultadoGasto {
 /** Categoría fija de las dos patas (egreso/ingreso) de un cambio de divisa. */
 export const CATEGORIA_CAMBIO_DIVISA = "Cambio de divisa";
 
+/** Diferencia entre el saldo real y el de la app, anotada al hacer un arqueo (ver `arqueo.ts`). */
+export const CATEGORIA_AJUSTE_SALDO = "Ajuste de saldo";
+
 /** Ingresos extra vía "Cobrar comisión" / "Cobrar trabajo independiente" (siempre a Mercado Pago). */
 export const CATEGORIA_COMISION = "Comisiones";
 export const CATEGORIA_TRABAJO_INDEPENDIENTE = "Trabajo independiente";
@@ -239,6 +242,7 @@ export const CATEGORIAS_DISPONIBLES = [
   "Suscripciones",
   "Tarjetas",
   CATEGORIA_CAMBIO_DIVISA,
+  CATEGORIA_AJUSTE_SALDO,
   "Sin categoría",
 ];
 

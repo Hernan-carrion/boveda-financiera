@@ -2,8 +2,12 @@ import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import type { Cuenta, DeudaTarjeta, Prevision, Suscripcion, Tarjeta, Transaccion } from "./db.ts";
 import {
+  TITULO_SUELDO,
   agruparPorDia,
+  esOcurrenciaSueldo,
   ocurrenciasDelMes,
+  resumenSueldos,
+  sueldosPorDia,
   previsionesEnMes,
   proximasOcurrencias,
   proyectarSaldo,
@@ -358,5 +362,60 @@ describe("proximasOcurrencias", () => {
       proximasOcurrencias(d, 7, hoy).map((o) => o.titulo),
       ["hoy", "en 5 días"],
     );
+  });
+});
+
+describe("sueldos marcados en el calendario", () => {
+  const sueldo = (extra: Partial<Prevision>) =>
+    prev({ tipo: "ingreso", titulo: TITULO_SUELDO, monto: 800000, ...extra });
+  const dic = { year: 2026, month: 11 };
+
+  test("sólo cuenta como sueldo un ingreso manual titulado Sueldo", () => {
+    const o = ocurrenciasDelMes(
+      datos({
+        previsiones: [
+          sueldo({ id: 1, fecha: "2026-12-05" }),
+          prev({ id: 2, fecha: "2026-12-06", tipo: "gasto", titulo: TITULO_SUELDO }),
+          prev({ id: 3, fecha: "2026-12-07", tipo: "ingreso", titulo: "Aguinaldo" }),
+        ],
+        suscripciones: [sub({ id: 1, descripcion: TITULO_SUELDO })],
+      }),
+      dic,
+      new Date(2026, 11, 1),
+    );
+    assert.deepEqual(
+      o.filter(esOcurrenciaSueldo).map((x) => x.fecha),
+      ["2026-12-05"],
+    );
+  });
+
+  test("sueldosPorDia indexa por fecha y resumenSueldos suma cantidad y total", () => {
+    const o = ocurrenciasDelMes(
+      datos({
+        previsiones: [
+          sueldo({ id: 1, fecha: "2026-12-05", monto: 800000 }),
+          sueldo({ id: 2, fecha: "2026-12-20", monto: 400000, cumplida: true }),
+          sueldo({ id: 3, fecha: "2026-12-25", monto: 100, moneda: "USD" }),
+        ],
+      }),
+      dic,
+    );
+    const mapa = sueldosPorDia(o);
+    assert.deepEqual([...mapa.keys()].sort(), ["2026-12-05", "2026-12-20", "2026-12-25"]);
+    assert.equal(mapa.get("2026-12-20")?.cumplida, true);
+    assert.deepEqual(resumenSueldos(o), {
+      ARS: { cantidad: 2, total: 1200000, pendiente: 800000 },
+      USD: { cantidad: 1, total: 100, pendiente: 100 },
+    });
+  });
+
+  test("un sueldo mensual aparece cada mes y entra en la proyección de saldo", () => {
+    const d = datos({ previsiones: [sueldo({ id: 1, fecha: "2026-12-05", repetir: "mensual" })] });
+    const feb = ocurrenciasDelMes(d, { year: 2027, month: 1 });
+    assert.deepEqual(feb.filter(esOcurrenciaSueldo).map((x) => x.fecha), ["2027-02-05"]);
+
+    const p = proyectarSaldo(d, [cuenta({})], { year: 2027, month: 0 }, new Date(2026, 11, 1));
+    assert.equal(p.ARS?.ingresos, 1600000); // dic + ene
+    assert.equal(p.ARS?.saldoEstimado, 1700000);
   });
 });

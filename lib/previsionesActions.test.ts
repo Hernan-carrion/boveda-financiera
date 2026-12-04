@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { bovedaDB } from "./db";
 import {
   actualizarPrevision,
+  alternarSueldoPrevisto,
   borrarPrevision,
   crearPrevision,
   marcarPrevisionCumplida,
@@ -141,5 +142,72 @@ describe("registrarPrevisionComoMovimiento", () => {
     await assert.rejects(registrarPrevisionComoMovimiento(usd, 999), /cuenta/i);
     assert.equal(await saldo(2), 100000);
     assert.equal(await bovedaDB.transacciones.count(), 0);
+  });
+});
+
+describe("alternarSueldoPrevisto", () => {
+  const activas = () => bovedaDB.previsiones.filter((p) => !p.eliminado).toArray();
+
+  test("el primer toque marca un sueldo previsto: ingreso en pesos, sin repetir, no cumplido", async () => {
+    assert.equal(await alternarSueldoPrevisto("2027-03-05", 800000), "agregado");
+    const [p] = await activas();
+    assert.deepEqual(
+      [p.tipo, p.titulo, p.fecha, p.monto, p.moneda, p.repetir, p.cumplida],
+      ["ingreso", "Sueldo", "2027-03-05", 800000, "ARS", "ninguna", false],
+    );
+  });
+
+  test("el segundo toque lo quita (borrado lógico, no físico)", async () => {
+    await alternarSueldoPrevisto("2027-03-05", 800000);
+    assert.equal(await alternarSueldoPrevisto("2027-03-05", 800000), "quitado");
+    assert.equal((await activas()).length, 0);
+    assert.equal(await bovedaDB.previsiones.count(), 1, "la fila queda con eliminado=true");
+  });
+
+  test("marcar de nuevo reutiliza la fila borrada, con el monto nuevo, en vez de crear otra", async () => {
+    await alternarSueldoPrevisto("2027-03-05", 800000);
+    await alternarSueldoPrevisto("2027-03-05", 800000);
+    assert.equal(await alternarSueldoPrevisto("2027-03-05", 900000), "agregado");
+    assert.equal(await bovedaDB.previsiones.count(), 1);
+    const [p] = await activas();
+    assert.deepEqual([p.monto, p.eliminado, p.cumplida], [900000, false, false]);
+  });
+
+  test("días distintos son sueldos distintos", async () => {
+    await alternarSueldoPrevisto("2027-03-05", 800000);
+    await alternarSueldoPrevisto("2027-03-20", 400000);
+    assert.equal((await activas()).length, 2);
+    await alternarSueldoPrevisto("2027-03-05", 800000);
+    assert.deepEqual((await activas()).map((p) => p.fecha), ["2027-03-20"]);
+  });
+
+  test("no toca otras previsiones del mismo día", async () => {
+    const otro = await crearPrevision({ ...base, tipo: "ingreso", titulo: "Aguinaldo", fecha: "2027-03-05" });
+    await alternarSueldoPrevisto("2027-03-05", 800000);
+    await alternarSueldoPrevisto("2027-03-05", 800000);
+    assert.equal((await bovedaDB.previsiones.get(otro))?.eliminado, undefined);
+  });
+
+  test("un sueldo ya cobrado (cumplido) no se puede quitar", async () => {
+    await alternarSueldoPrevisto("2027-03-05", 800000);
+    const [p] = await activas();
+    await marcarPrevisionCumplida(p.id!, true);
+    await assert.rejects(alternarSueldoPrevisto("2027-03-05", 800000), /ya está cobrado/);
+    assert.equal((await activas()).length, 1);
+  });
+
+  test("rechaza fecha inválida y monto no positivo al marcar", async () => {
+    await assert.rejects(alternarSueldoPrevisto("05/03/2027", 800000), /fecha/);
+    await assert.rejects(alternarSueldoPrevisto("2027-03-05", 0), /monto/);
+    await assert.rejects(alternarSueldoPrevisto("2027-03-05", Number.NaN), /monto/);
+    assert.equal(await bovedaDB.previsiones.count(), 0);
+  });
+
+  test("un doble toque simultáneo no deja el sueldo duplicado", async () => {
+    await Promise.allSettled([
+      alternarSueldoPrevisto("2027-03-05", 800000),
+      alternarSueldoPrevisto("2027-03-05", 800000),
+    ]);
+    assert.ok((await activas()).length <= 1);
   });
 });

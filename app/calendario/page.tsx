@@ -4,23 +4,34 @@ import { useMemo, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
+import { Banknote } from "lucide-react";
+import { toast } from "sonner";
+import { getMontoSueldo } from "@/lib/config";
 import { bovedaDB, type Moneda, type Prevision } from "@/lib/db";
 import { formatMonthLabel, monthKey } from "@/lib/historical";
 import { mesVecino } from "@/lib/sueldo";
 import {
   agruparPorDia,
   compararMes,
+  esOcurrenciaSueldo,
   fechaIso,
   ocurrenciasDelMes,
   proyectarSaldo,
   realDelMes,
+  resumenSueldos,
+  sueldosPorDia,
   totalesDelMes,
   type DatosCalendario,
   type Ocurrencia,
 } from "@/lib/previsiones";
-import { crearPrevision, marcarPrevisionCumplida } from "@/lib/previsionesActions";
-import { cn, formatMonedaCompact } from "@/lib/utils";
+import {
+  alternarSueldoPrevisto,
+  crearPrevision,
+  marcarPrevisionCumplida,
+} from "@/lib/previsionesActions";
+import { cn, formatMoneda, formatMonedaCompact } from "@/lib/utils";
 import { Card, EmptyState, LoadingState, MonthStepper, PageHeader, SectionTitle } from "@/components/ui";
+import BarraSueldoCalendario from "@/components/BarraSueldoCalendario";
 import CalendarioMes from "@/components/CalendarioMes";
 import EditarPrevisionModal from "@/components/EditarPrevisionModal";
 import FilaOcurrencia from "@/components/FilaOcurrencia";
@@ -44,6 +55,9 @@ export default function CalendarioPage() {
   const [mes, setMes] = useState(() => monthKey());
   const [elegido, setElegido] = useState<string | null>(null);
   const [editando, setEditando] = useState<Prevision | null>(null);
+  const [modoSueldo, setModoSueldo] = useState(false);
+  const [montoSueldo, setMontoSueldo] = useState("");
+  const montoConfigurado = useLiveQuery(() => getMontoSueldo(), []);
 
   const previsiones = useLiveQuery(() => bovedaDB.previsiones.toArray(), []);
   const suscripciones = useLiveQuery(() => bovedaDB.suscripciones.toArray(), []);
@@ -68,6 +82,8 @@ export default function CalendarioPage() {
   const ocurrencias = useMemo(() => ocurrenciasDelMes(datos, mes), [datos, mes]);
   const porDia = useMemo(() => agruparPorDia(ocurrencias), [ocurrencias]);
   const totales = useMemo(() => totalesDelMes(ocurrencias), [ocurrencias]);
+  const sueldos = useMemo(() => sueldosPorDia(ocurrencias), [ocurrencias]);
+  const resumenDeSueldos = useMemo(() => resumenSueldos(ocurrencias).ARS, [ocurrencias]);
   const proyeccion = useMemo(
     () => proyectarSaldo(datos, cuentas ?? [], mes),
     [datos, cuentas, mes],
@@ -92,6 +108,35 @@ export default function CalendarioPage() {
     if (o.prevision?.id != null) void marcarPrevisionCumplida(o.prevision.id, cumplida);
   };
 
+  // Monto con el que se marcan los cobros: el que se escribió en la barra o, si
+  // no, el sueldo configurado en Configuración.
+  const montoACobrar = montoSueldo !== "" ? Number(montoSueldo) : (montoConfigurado ?? 0);
+
+  async function tocarDia(fecha: string) {
+    setElegido(fecha);
+    if (!modoSueldo) return;
+
+    // Un sueldo que se repite cada mes ya cuenta ese día: no se duplica ni se quita desde acá.
+    const repetido = (porDia.get(fecha) ?? []).find(
+      (o) => esOcurrenciaSueldo(o) && o.prevision?.repetir !== "ninguna",
+    );
+    if (repetido) {
+      toast.info("Ese día ya tiene un sueldo que se repite. Editalo desde la lista de abajo.");
+      return;
+    }
+
+    try {
+      const r = await alternarSueldoPrevisto(fecha, montoACobrar);
+      toast.success(
+        r === "agregado"
+          ? `Sueldo previsto el ${tituloDia(fecha)}: ${formatMoneda(montoACobrar, "ARS")}`
+          : `Sueldo del ${tituloDia(fecha)} quitado`,
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "No se pudo marcar el sueldo.");
+    }
+  }
+
   return (
     <div className="flex flex-col gap-8">
       <PageHeader
@@ -105,6 +150,38 @@ export default function CalendarioPage() {
           />
         }
       />
+
+      <section>
+        <SectionTitle>Calendario</SectionTitle>
+        <BarraSueldoCalendario
+          activo={modoSueldo}
+          onAlternar={() => setModoSueldo((v) => !v)}
+          monto={montoSueldo}
+          onMonto={setMontoSueldo}
+          montoConfigurado={montoConfigurado ?? 0}
+          resumen={resumenDeSueldos}
+          saldoEstimado={proyeccion.ARS?.saldoEstimado}
+          etiquetaMes={etiquetaMes}
+        />
+        <Card className="p-3 sm:p-5">
+          <CalendarioMes
+            mes={mes}
+            porDia={porDia}
+            seleccionado={seleccionado}
+            hoy={hoy}
+            onSeleccionar={(fecha) => void tocarDia(fecha)}
+            sueldos={sueldos}
+            modoSueldo={modoSueldo}
+          />
+          <p className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-subtle">
+            <span className="flex items-center gap-1.5"><Banknote size={12} className="text-emerald-400" aria-hidden />Sueldo</span>
+            <span className="flex items-center gap-1.5"><span className="size-2 rounded-full bg-emerald-400" />Ingreso</span>
+            <span className="flex items-center gap-1.5"><span className="size-2 rounded-full bg-red-400" />Gasto</span>
+            <span className="flex items-center gap-1.5"><span className="size-2 rounded-full bg-sky-400" />Ahorro</span>
+            <span className="flex items-center gap-1.5"><span className="size-2 rounded-full bg-violet-400" />Nota</span>
+          </p>
+        </Card>
+      </section>
 
       <section>
         <p className="mb-4 text-sm text-muted">
@@ -138,25 +215,6 @@ export default function CalendarioPage() {
           })}
         </div>
         {mesYaEmpezo && <PrevistoVsReal previsto={totales} real={real} />}
-      </section>
-
-      <section>
-        <SectionTitle>Calendario</SectionTitle>
-        <Card className="p-3 sm:p-5">
-          <CalendarioMes
-            mes={mes}
-            porDia={porDia}
-            seleccionado={seleccionado}
-            hoy={hoy}
-            onSeleccionar={setElegido}
-          />
-          <p className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-subtle">
-            <span className="flex items-center gap-1.5"><span className="size-2 rounded-full bg-emerald-400" />Ingreso</span>
-            <span className="flex items-center gap-1.5"><span className="size-2 rounded-full bg-red-400" />Gasto</span>
-            <span className="flex items-center gap-1.5"><span className="size-2 rounded-full bg-sky-400" />Ahorro</span>
-            <span className="flex items-center gap-1.5"><span className="size-2 rounded-full bg-violet-400" />Nota</span>
-          </p>
-        </Card>
       </section>
 
       <section>

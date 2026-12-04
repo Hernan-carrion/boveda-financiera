@@ -229,6 +229,49 @@ export function tarjetasEnMes(
   return ordenar(out);
 }
 
+/**
+ * Título con el que el calendario marca un cobro de sueldo previsto. Es una
+ * previsión de ingreso común (sin campo extra), así que se edita, sincroniza y
+ * entra en la proyección de saldo como cualquier otra.
+ */
+export const TITULO_SUELDO = "Sueldo";
+
+/** ¿Esta ocurrencia es un cobro de sueldo marcado a mano? */
+export const esOcurrenciaSueldo = (o: Ocurrencia) =>
+  o.origen === "manual" && o.tipo === "ingreso" && o.titulo === TITULO_SUELDO;
+
+/** Sueldos del mes por fecha (si hubiera más de uno el mismo día, queda el primero). */
+export function sueldosPorDia(ocurrencias: Ocurrencia[]): Map<string, Ocurrencia> {
+  const mapa = new Map<string, Ocurrencia>();
+  for (const o of ocurrencias) {
+    if (esOcurrenciaSueldo(o) && !mapa.has(o.fecha)) mapa.set(o.fecha, o);
+  }
+  return mapa;
+}
+
+export interface ResumenSueldos {
+  cantidad: number;
+  /** Suma de todos los sueldos marcados, cobrados o no. */
+  total: number;
+  /** Lo que todavía no se marcó como cumplido. */
+  pendiente: number;
+}
+
+/** Cantidad y montos de los sueldos marcados, por moneda. */
+export function resumenSueldos(
+  ocurrencias: Ocurrencia[],
+): Partial<Record<Moneda, ResumenSueldos>> {
+  const out: Partial<Record<Moneda, ResumenSueldos>> = {};
+  for (const o of ocurrencias) {
+    if (!esOcurrenciaSueldo(o)) continue;
+    const r = (out[o.moneda] ??= { cantidad: 0, total: 0, pendiente: 0 });
+    r.cantidad += 1;
+    r.total += o.monto;
+    if (!o.cumplida) r.pendiente += o.monto;
+  }
+  return out;
+}
+
 /** Une previsiones, suscripciones y resúmenes de tarjeta del mes en una sola lista ordenada. */
 export function ocurrenciasDelMes(
   datos: DatosCalendario,

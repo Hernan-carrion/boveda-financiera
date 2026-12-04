@@ -1,4 +1,5 @@
 import { bovedaDB, type Moneda, type RepeticionPrevision, type TipoPrevision } from "./db";
+import { TITULO_SUELDO } from "./previsiones";
 
 /**
  * Acciones del calendario de previsiones. Una previsión es sólo una nota con
@@ -59,6 +60,62 @@ export async function marcarPrevisionCumplida(id: number, cumplida: boolean): Pr
 
 export async function borrarPrevision(id: number): Promise<void> {
   await bovedaDB.previsiones.update(id, { eliminado: true });
+}
+
+/**
+ * Marca o desmarca un cobro de sueldo previsto en `fecha` (un toque en el
+ * calendario). Si ese día no hay sueldo lo crea (ingreso en pesos, no se
+ * repite) y devuelve "agregado"; si ya hay uno lo quita y devuelve "quitado".
+ *
+ * Quitar es un borrado lógico y volver a marcar reutiliza esa fila, así
+ * alternar un día muchas veces no llena la base de filas borradas. Un sueldo
+ * ya cumplido (cobrado y registrado) no se quita desde acá. Todo corre en una
+ * transacción para que un doble toque no deje dos sueldos el mismo día.
+ */
+export async function alternarSueldoPrevisto(
+  fecha: string,
+  monto: number,
+): Promise<"agregado" | "quitado"> {
+  return bovedaDB.transaction("rw", bovedaDB.previsiones, async () => {
+    const delDia = await bovedaDB.previsiones
+      .filter(
+        (p) =>
+          p.fecha === fecha &&
+          p.tipo === "ingreso" &&
+          p.titulo === TITULO_SUELDO &&
+          p.repetir === "ninguna",
+      )
+      .toArray();
+
+    const activos = delDia.filter((p) => !p.eliminado);
+    if (activos.length > 0) {
+      if (activos.some((p) => p.cumplida)) throw new Error("Ese sueldo ya está cobrado.");
+      for (const p of activos) {
+        if (p.id != null) await bovedaDB.previsiones.update(p.id, { eliminado: true });
+      }
+      return "quitado";
+    }
+
+    const limpio = normalizar({
+      tipo: "ingreso",
+      titulo: TITULO_SUELDO,
+      fecha,
+      monto,
+      moneda: "ARS",
+      repetir: "ninguna",
+    });
+    const borrado = delDia.find((p) => p.id != null);
+    if (borrado?.id != null) {
+      await bovedaDB.previsiones.update(borrado.id, {
+        monto: limpio.monto,
+        cumplida: false,
+        eliminado: false,
+      });
+    } else {
+      await bovedaDB.previsiones.add({ ...limpio, cumplida: false });
+    }
+    return "agregado";
+  });
 }
 
 /**

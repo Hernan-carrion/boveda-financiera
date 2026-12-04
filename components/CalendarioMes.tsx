@@ -1,9 +1,10 @@
 "use client";
 
+import { Banknote } from "lucide-react";
 import type { TipoPrevision } from "@/lib/db";
 import type { MonthKey } from "@/lib/historical";
 import { diasDelMes } from "@/lib/sueldo";
-import type { Ocurrencia } from "@/lib/previsiones";
+import { esOcurrenciaSueldo, type Ocurrencia } from "@/lib/previsiones";
 import { cn } from "@/lib/utils";
 import { COLOR_TIPO } from "@/components/PrevisionForm";
 
@@ -17,12 +18,18 @@ export default function CalendarioMes({
   seleccionado,
   hoy,
   onSeleccionar,
+  sueldos,
+  modoSueldo = false,
 }: {
   mes: MonthKey;
   porDia: Map<string, Ocurrencia[]>;
   seleccionado: string;
   hoy: string;
   onSeleccionar: (fecha: string) => void;
+  /** Días con un cobro de sueldo marcado: se pintan aparte del resto. */
+  sueldos?: Map<string, Ocurrencia>;
+  /** Con el modo sueldo prendido, tocar un día lo marca o desmarca como cobro. */
+  modoSueldo?: boolean;
 }) {
   const celdas = diasDelMes(mes);
   // diaSemana: 0 = domingo; en la grilla el lunes va primero.
@@ -40,25 +47,45 @@ export default function CalendarioMes({
       ))}
       {celdas.map((c) => {
         const delDia = porDia.get(c.fecha) ?? [];
-        const tipos = ORDEN_PUNTOS.filter((t) => delDia.some((o) => o.tipo === t));
+        // El sueldo se dibuja con su propio ícono: no repite el punto verde de "ingreso".
+        const tipos = ORDEN_PUNTOS.filter((t) =>
+          delDia.some((o) => o.tipo === t && !esOcurrenciaSueldo(o)),
+        );
         const activo = c.fecha === seleccionado;
+        const sueldo = sueldos?.get(c.fecha);
+        // En modo sueldo el aria-pressed refleja si ese día tiene cobro marcado.
+        const presionado = modoSueldo ? !!sueldo : activo;
+        // El sueldo se anuncia aparte, no como una "previsión" más.
+        const otras = delDia.filter((o) => !esOcurrenciaSueldo(o)).length;
+        const etiqueta = [
+          `${c.numero}`,
+          otras ? `${otras} ${otras === 1 ? "previsión" : "previsiones"}` : "",
+          sueldo ? (sueldo.cumplida ? "sueldo cobrado" : "sueldo previsto") : "",
+        ]
+          .filter(Boolean)
+          .join(", ");
         return (
           <button
             key={c.fecha}
             type="button"
             onClick={() => onSeleccionar(c.fecha)}
-            aria-pressed={activo}
-            aria-label={`${c.numero}${delDia.length ? `, ${delDia.length} previsiones` : ""}`}
+            aria-pressed={presionado}
+            aria-label={modoSueldo ? `Marcar sueldo el ${etiqueta}` : etiqueta}
             className={cn(
               "flex min-h-14 flex-col items-center justify-start gap-1 rounded-lg border pt-1.5 text-sm font-medium tabular-nums transition-colors sm:min-h-16",
               activo
                 ? "border-emerald-400/70 bg-emerald-500/15 text-emerald-100"
                 : "border-line bg-surface text-zinc-300 hover:bg-zinc-800/60",
-              c.fecha === hoy && !activo && "border-zinc-400/70 text-zinc-50",
+              sueldo && !activo && "border-emerald-400/50 bg-emerald-500/10 text-emerald-200",
+              c.fecha === hoy && !activo && !sueldo && "border-zinc-400/70 text-zinc-50",
+              modoSueldo && !sueldo && "border-dashed",
             )}
           >
             {c.numero}
-            <span className="flex h-1.5 items-center gap-0.5" aria-hidden>
+            <span className="flex h-3 items-center gap-0.5" aria-hidden>
+              {sueldo && (
+                <Banknote size={13} className={sueldo.cumplida ? "text-emerald-200" : "text-emerald-400"} />
+              )}
               {tipos.map((t) => (
                 <span key={t} className={cn("size-1.5 rounded-full", COLOR_TIPO[t].punto)} />
               ))}

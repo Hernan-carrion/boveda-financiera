@@ -428,6 +428,8 @@ describe("sueldo diario automático", () => {
     monto: 40000,
     domingos: true,
     diasLibres: [],
+    feriados: [],
+    feriadosTrabajados: [],
     ...extra,
   });
   const conSueldo = (extra: Partial<DatosCalendario> = {}, c: Partial<ConfigSueldoDiario> = {}) =>
@@ -543,6 +545,76 @@ describe("sueldo diario automático", () => {
   test("proximasOcurrencias no lista el sueldo diario (taparía lo importante)", () => {
     const o = proximasOcurrencias(conSueldo({ previsiones: [prev({ fecha: "2026-12-03" })] }), 7, HOY);
     assert.deepEqual(o.map((x) => x.origen), ["manual"]);
+  });
+});
+
+describe("feriados en el calendario", () => {
+  const FER = {
+    "2026-12-07": { nombre: "Puente turístico", tipo: "no_laborable" as const },
+    "2026-12-08": { nombre: "Inmaculada Concepción de María", tipo: "feriado" as const },
+    "2027-01-01": { nombre: "Año Nuevo", tipo: "feriado" as const },
+  };
+  const hoy = new Date(2026, 11, 4, 12);
+  const cfg = (extra: Partial<ConfigSueldoDiario> = {}): ConfigSueldoDiario => ({
+    monto: 40000,
+    domingos: true,
+    diasLibres: [],
+    feriados: [],
+    feriadosTrabajados: [],
+    ...extra,
+  });
+
+  test("aparecen como notas del mes, sin plata", () => {
+    const o = ocurrenciasDelMes(datos({ feriados: FER }), dic, hoy).filter((x) => x.origen === "feriado");
+    assert.deepEqual(
+      o.map((x) => [x.fecha, x.tipo, x.titulo, x.nota, x.monto]),
+      [
+        ["2026-12-07", "nota", "Puente turístico", "Día no laborable", 0],
+        ["2026-12-08", "nota", "Inmaculada Concepción de María", "Feriado nacional", 0],
+      ],
+    );
+  });
+
+  test("los de otros meses no aparecen", () => {
+    const o = ocurrenciasDelMes(datos({ feriados: FER }), dic, hoy);
+    assert.ok(!o.some((x) => x.fecha === "2027-01-01"));
+  });
+
+  test("no suman a los totales ni a la proyección", () => {
+    const o = ocurrenciasDelMes(datos({ feriados: FER }), dic, hoy);
+    assert.deepEqual(totalesDelMes(o), {});
+    assert.deepEqual(proyectarSaldo(datos({ feriados: FER }), [cuenta({})], dic, hoy).ARS?.ingresos, 0);
+  });
+
+  test("uno que ya pasó viene cumplido y no se lista como próximo", () => {
+    const despues = new Date(2026, 11, 9, 12);
+    const o = ocurrenciasDelMes(datos({ feriados: FER }), dic, despues).filter((x) => x.origen === "feriado");
+    assert.ok(o.every((x) => x.cumplida));
+  });
+
+  test("proximasOcurrencias los lista dentro de la ventana", () => {
+    const p = proximasOcurrencias(datos({ feriados: FER }), 7, hoy).map((x) => x.titulo);
+    assert.deepEqual(p, ["Puente turístico", "Inmaculada Concepción de María"]);
+  });
+
+  test("el sueldo diario no se prevé en feriados por defecto", () => {
+    const c = cfg({ feriados: ["2026-12-07", "2026-12-08"] });
+    const o = sueldoDiarioEnMes(c, dic, hoy);
+    assert.equal(o.length, 29);
+    assert.ok(!o.some((x) => x.fecha === "2026-12-07" || x.fecha === "2026-12-08"));
+  });
+
+  test("pero sí si ese feriado está marcado como trabajado", () => {
+    const c = cfg({ feriados: ["2026-12-07", "2026-12-08"], feriadosTrabajados: ["2026-12-08"] });
+    const o = sueldoDiarioEnMes(c, dic, hoy);
+    assert.equal(o.length, 30);
+    assert.ok(o.some((x) => x.fecha === "2026-12-08"));
+    assert.ok(!o.some((x) => x.fecha === "2026-12-07"));
+  });
+
+  test("un día libre que además es feriado sigue sin sueldo aunque esté marcado como trabajado", () => {
+    const c = cfg({ feriados: ["2026-12-08"], feriadosTrabajados: ["2026-12-08"], diasLibres: ["2026-12-08"] });
+    assert.ok(!sueldoDiarioEnMes(c, dic, hoy).some((x) => x.fecha === "2026-12-08"));
   });
 });
 

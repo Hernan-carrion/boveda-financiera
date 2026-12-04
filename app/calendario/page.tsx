@@ -7,6 +7,7 @@ import { es } from "date-fns/locale";
 import { Banknote } from "lucide-react";
 import { toast } from "sonner";
 import { bovedaDB, type Moneda, type Prevision } from "@/lib/db";
+import { FERIADOS } from "@/lib/feriados";
 import { formatMonthLabel, monthKey } from "@/lib/historical";
 import { mesVecino } from "@/lib/sueldo";
 import { alternarDiaSinSueldo, getSueldoDiarioConfig, setSueldoDomingos } from "@/lib/sueldoDiario";
@@ -81,6 +82,7 @@ export default function CalendarioPage() {
       tarjetas: tarjetas ?? [],
       deudas: deudas ?? [],
       sueldoDiario,
+      feriados: FERIADOS,
     }),
     [previsiones, suscripciones, tarjetas, deudas, sueldoDiario],
   );
@@ -125,7 +127,11 @@ export default function CalendarioPage() {
     sueldoDiario.monto > 0 &&
     diaConSueldoAutomatico(seleccionado, sueldoDiario.domingos) &&
     !delDia.some(esOcurrenciaSueldo);
-  const sueldoDelDiaActivo = !(sueldoDiario?.diasLibres ?? []).includes(seleccionado);
+  const feriadoDelDia = FERIADOS[seleccionado];
+  // Un feriado no suma sueldo salvo que se lo marque como trabajado; un día común suma salvo que se lo marque libre.
+  const sueldoDelDiaActivo = feriadoDelDia
+    ? (sueldoDiario?.feriadosTrabajados ?? []).includes(seleccionado)
+    : !(sueldoDiario?.diasLibres ?? []).includes(seleccionado);
 
   async function alternarSueldoDelDia(fecha: string) {
     try {
@@ -259,7 +265,11 @@ export default function CalendarioPage() {
             activo={sueldoDelDiaActivo}
             onCambiar={() => void alternarSueldoDelDia(seleccionado)}
             titulo={`Sueldo previsto este día: ${formatMonedaCompact(montoPorDia, "ARS")}`}
-            detalle="Apagalo si es feriado o no trabajás."
+            detalle={
+              feriadoDelDia
+                ? `${feriadoDelDia.nombre}: por defecto no suma sueldo. Prendelo si trabajás.`
+                : "Apagalo si es un día que no trabajás."
+            }
           />
         )}
         {cargando ? (

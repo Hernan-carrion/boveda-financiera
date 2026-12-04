@@ -1,5 +1,6 @@
 import { monthKey, type MonthKey } from "./historical";
 import { CATEGORIA_CAMBIO_DIVISA } from "./categorizer";
+import type { Feriado } from "./feriados";
 import type {
   Cuenta,
   DeudaTarjeta,
@@ -46,6 +47,8 @@ export interface DatosCalendario {
    * adelante (ver `sueldoDiarioEnMes`).
    */
   sueldoDiario?: ConfigSueldoDiario;
+  /** Feriados por fecha ("yyyy-MM-dd"): se muestran como notas del mes. */
+  feriados?: Record<string, Feriado>;
 }
 
 /** Cómo se prevé el sueldo automático de cada día. */
@@ -54,8 +57,12 @@ export interface ConfigSueldoDiario {
   monto: number;
   /** Si los domingos también cuentan. */
   domingos: boolean;
-  /** Días ("yyyy-MM-dd") sin sueldo: feriados, o días que no se trabaja. */
+  /** Días ("yyyy-MM-dd") sin sueldo porque no se trabaja. */
   diasLibres: string[];
+  /** Feriados: por defecto no suman sueldo. */
+  feriados: string[];
+  /** Feriados en los que sí se trabaja (suman sueldo). */
+  feriadosTrabajados: string[];
 }
 
 export interface Ocurrencia {
@@ -67,8 +74,8 @@ export interface Ocurrencia {
   monto: number;
   moneda: Moneda;
   nota?: string;
-  /** "suscripcion", "tarjeta" y "sueldo_diario" vienen solas de otras secciones y no se editan desde acá. */
-  origen: "manual" | "suscripcion" | "tarjeta" | "sueldo_diario";
+  /** "suscripcion", "tarjeta", "sueldo_diario" y "feriado" vienen solas de otras secciones y no se editan desde acá. */
+  origen: "manual" | "suscripcion" | "tarjeta" | "sueldo_diario" | "feriado";
   /** La previsión original (sólo si `origen` es "manual"), para editarla. */
   prevision?: Prevision;
   cumplida: boolean;
@@ -308,8 +315,8 @@ export function diaConSueldoAutomatico(
  * Cobro previsto de cada día del mes, para ver el mes entero (totales, ahorros).
  * Los días anteriores a hoy vienen `cumplidos`: ya son reales y están en las
  * cuentas, así que suman a los totales del mes pero no al saldo estimado. Se
- * saltean los domingos si están apagados y los días libres (feriados, días que
- * no se trabaja). Sin monto (0, negativo o NaN) no prevé nada.
+ * saltean los domingos si están apagados, los días libres y los feriados (salvo
+ * los marcados como trabajados). Sin monto (0, negativo o NaN) no prevé nada.
  */
 export function sueldoDiarioEnMes(
   config: ConfigSueldoDiario,
@@ -318,11 +325,14 @@ export function sueldoDiarioEnMes(
 ): Ocurrencia[] {
   if (!(config.monto > 0)) return [];
   const libres = new Set(config.diasLibres);
+  const feriados = new Set(config.feriados);
+  const trabajados = new Set(config.feriadosTrabajados);
   const desdeHoy = fechaIso(hoy.getFullYear(), hoy.getMonth(), hoy.getDate());
   const out: Ocurrencia[] = [];
   for (let dia = 1; dia <= diasEnMes(key.year, key.month); dia++) {
     const fecha = fechaIso(key.year, key.month, dia);
     if (!diaConSueldoAutomatico(fecha, config.domingos, hoy) || libres.has(fecha)) continue;
+    if (feriados.has(fecha) && !trabajados.has(fecha)) continue;
     out.push({
       clave: `sd-${fecha}`,
       fecha,
@@ -338,8 +348,32 @@ export function sueldoDiarioEnMes(
   return out;
 }
 
+/** Feriados del mes como notas sin plata; los que ya pasaron vienen cumplidos. */
+export function feriadosEnMes(
+  feriados: Record<string, Feriado>,
+  key: MonthKey,
+  hoy: Date = new Date(),
+): Ocurrencia[] {
+  const prefijo = periodoDe(key);
+  const desdeHoy = fechaIso(hoy.getFullYear(), hoy.getMonth(), hoy.getDate());
+  return Object.entries(feriados)
+    .filter(([fecha]) => fecha.startsWith(`${prefijo}-`))
+    .map(([fecha, f]) => ({
+      clave: `f-${fecha}`,
+      fecha,
+      tipo: "nota" as const,
+      titulo: f.nombre,
+      monto: 0,
+      moneda: "ARS" as const,
+      nota: f.tipo === "feriado" ? "Feriado nacional" : "Día no laborable",
+      origen: "feriado" as const,
+      cumplida: fecha < desdeHoy,
+      repite: false,
+    }));
+}
+
 /**
- * Une previsiones, suscripciones, resúmenes de tarjeta y sueldo diario del mes
+ * Une previsiones, suscripciones, resúmenes de tarjeta, feriados y sueldo diario del mes
  * en una sola lista ordenada. Un sueldo marcado a mano en un día reemplaza al
  * automático de ese día.
  */
@@ -357,6 +391,7 @@ export function ocurrenciasDelMes(
     ...manuales,
     ...suscripcionesEnMes(datos.suscripciones, key, hoy),
     ...tarjetasEnMes(datos.tarjetas, datos.deudas, key),
+    ...feriadosEnMes(datos.feriados ?? {}, key, hoy),
     ...sueldoAutomatico,
   ]);
 }

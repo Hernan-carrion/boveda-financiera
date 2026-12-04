@@ -1,5 +1,11 @@
 import { getConfig, getTarifasTurno, setConfig } from "./config";
-import { bovedaDB, CLAVE_SUELDO_DIAS_LIBRES, CLAVE_SUELDO_DOMINGOS } from "./db";
+import {
+  bovedaDB,
+  CLAVE_SUELDO_DIAS_LIBRES,
+  CLAVE_SUELDO_DOMINGOS,
+  CLAVE_SUELDO_FERIADOS_TRABAJADOS,
+} from "./db";
+import { FERIADOS } from "./feriados";
 import { fechaIso, type ConfigSueldoDiario } from "./previsiones";
 
 /**
@@ -29,17 +35,20 @@ function leerDiasLibres(raw: string | undefined): string[] {
   }
 }
 
-/** Monto por día (la tarifa de turno completo), domingos y días sin sueldo. */
+/** Monto por día (la tarifa de turno completo), domingos, días sin sueldo y feriados. */
 export async function getSueldoDiarioConfig(): Promise<ConfigSueldoDiario> {
-  const [tarifas, domingos, libres] = await Promise.all([
+  const [tarifas, domingos, libres, trabajados] = await Promise.all([
     getTarifasTurno(),
     getConfig(CLAVE_SUELDO_DOMINGOS),
     getConfig(CLAVE_SUELDO_DIAS_LIBRES),
+    getConfig(CLAVE_SUELDO_FERIADOS_TRABAJADOS),
   ]);
   return {
     monto: tarifas.completo,
     domingos: domingos !== "0",
     diasLibres: leerDiasLibres(libres),
+    feriados: Object.keys(FERIADOS),
+    feriadosTrabajados: leerDiasLibres(trabajados),
   };
 }
 
@@ -49,10 +58,12 @@ export async function setSueldoDomingos(incluir: boolean): Promise<void> {
 }
 
 /**
- * Saca el sueldo de un día (feriado, día que no se trabaja) o se lo vuelve a
- * poner. Vale para cualquier día del mes actual o de los siguientes (el mes se
- * ve entero); los meses que ya pasaron no se tocan. Aprovecha para descartar
- * los días libres de meses pasados, así la lista no crece para siempre.
+ * Cambia el sueldo de un día y devuelve cómo quedó. En un día común saca o
+ * vuelve a poner el sueldo (lista de días libres). En un feriado, que por
+ * defecto no suma, lo marca o desmarca como trabajado. Vale para cualquier día
+ * del mes actual o de los siguientes (el mes se ve entero); los meses que ya
+ * pasaron no se tocan. Aprovecha para descartar las fechas de meses pasados,
+ * así las listas no crecen para siempre.
  */
 export async function alternarDiaSinSueldo(
   fecha: string,
@@ -62,11 +73,16 @@ export async function alternarDiaSinSueldo(
   const desde = fechaIso(hoy.getFullYear(), hoy.getMonth(), 1);
   if (fecha < desde) throw new Error("Ese día es de un mes que ya pasó.");
 
+  const esFeriado = fecha in FERIADOS;
+  const clave = esFeriado ? CLAVE_SUELDO_FERIADOS_TRABAJADOS : CLAVE_SUELDO_DIAS_LIBRES;
+
   return bovedaDB.transaction("rw", bovedaDB.configuracion, async () => {
-    const vigentes = leerDiasLibres(await getConfig(CLAVE_SUELDO_DIAS_LIBRES)).filter((f) => f >= desde);
-    const yaLibre = vigentes.includes(fecha);
-    const nuevos = yaLibre ? vigentes.filter((f) => f !== fecha) : [...vigentes, fecha].sort();
-    await setConfig(CLAVE_SUELDO_DIAS_LIBRES, JSON.stringify(nuevos));
-    return yaLibre ? "con_sueldo" : "sin_sueldo";
+    const vigentes = leerDiasLibres(await getConfig(clave)).filter((f) => f >= desde);
+    const estaEnLista = vigentes.includes(fecha);
+    const nuevos = estaEnLista ? vigentes.filter((f) => f !== fecha) : [...vigentes, fecha].sort();
+    await setConfig(clave, JSON.stringify(nuevos));
+    // En la lista de libres estar = sin sueldo; en la de feriados trabajados estar = con sueldo.
+    const conSueldo = esFeriado ? !estaEnLista : estaEnLista;
+    return conSueldo ? "con_sueldo" : "sin_sueldo";
   });
 }

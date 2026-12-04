@@ -76,6 +76,9 @@ create table if not exists public.inversiones (
   last_updated      text
 );
 
+-- Borrado lógico: un borrado físico no se sincroniza (la sync sólo hace upsert).
+alter table public.inversiones add column if not exists eliminado boolean default false;
+
 create table if not exists public.prestamos (
   id                bigint primary key,
   persona           text,

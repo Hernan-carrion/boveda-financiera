@@ -113,6 +113,12 @@ export interface Inversion extends Sincronizable {
   /** capital_inicial * cotizacion_compra — cuánto costó en ARS. */
   costo_ars?: number;
   fecha?: string; // ISO string
+  /**
+   * Borrado lógico (mismo motivo que `Transaccion.eliminado`): un borrado
+   * físico no se sincroniza (la sync sólo hace upsert) y el próximo pull
+   * resucitaría la fila. Leer con `leerInversiones()`.
+   */
+  eliminado?: boolean;
 }
 
 export type TipoPrestamo = "otorgado" | "recibido";

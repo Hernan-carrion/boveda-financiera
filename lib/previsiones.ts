@@ -288,9 +288,10 @@ export function resumenSueldos(
 }
 
 /**
- * ¿Un sueldo automático puede caer en este día? Sí desde hoy en adelante (lo
- * anterior ya es real), salvo los domingos si están apagados. No mira los días
- * libres: sirve para decidir si ofrecer el interruptor de ese día.
+ * ¿Un sueldo automático puede caer en este día? Sí en cualquier día del mes
+ * actual (también los que ya pasaron, para ver el mes completo) y de los meses
+ * siguientes; no en meses pasados. Los domingos no si están apagados. No mira
+ * los días libres: sirve para decidir si ofrecer el interruptor de ese día.
  */
 export function diaConSueldoAutomatico(
   fecha: string,
@@ -300,14 +301,15 @@ export function diaConSueldoAutomatico(
   const f = partesFecha(fecha);
   if (!f) return false;
   if (!domingos && new Date(f.y, f.m0, f.d).getDay() === 0) return false;
-  return fecha >= fechaIso(hoy.getFullYear(), hoy.getMonth(), hoy.getDate());
+  return fecha >= fechaIso(hoy.getFullYear(), hoy.getMonth(), 1);
 }
 
 /**
- * Cobro previsto de cada día del mes, de hoy en adelante: lo anterior ya es
- * real y proyectarlo inflaría el saldo estimado. Se saltean los domingos si
- * están apagados y los días libres (feriados, días que no se trabaja). Sin
- * monto (0, negativo o NaN) no prevé nada.
+ * Cobro previsto de cada día del mes, para ver el mes entero (totales, ahorros).
+ * Los días anteriores a hoy vienen `cumplidos`: ya son reales y están en las
+ * cuentas, así que suman a los totales del mes pero no al saldo estimado. Se
+ * saltean los domingos si están apagados y los días libres (feriados, días que
+ * no se trabaja). Sin monto (0, negativo o NaN) no prevé nada.
  */
 export function sueldoDiarioEnMes(
   config: ConfigSueldoDiario,
@@ -316,6 +318,7 @@ export function sueldoDiarioEnMes(
 ): Ocurrencia[] {
   if (!(config.monto > 0)) return [];
   const libres = new Set(config.diasLibres);
+  const desdeHoy = fechaIso(hoy.getFullYear(), hoy.getMonth(), hoy.getDate());
   const out: Ocurrencia[] = [];
   for (let dia = 1; dia <= diasEnMes(key.year, key.month); dia++) {
     const fecha = fechaIso(key.year, key.month, dia);
@@ -328,7 +331,7 @@ export function sueldoDiarioEnMes(
       monto: config.monto,
       moneda: "ARS",
       origen: "sueldo_diario",
-      cumplida: false,
+      cumplida: fecha < desdeHoy,
       repite: true,
     });
   }

@@ -77,15 +77,20 @@ describe("alternarDiaSinSueldo", () => {
     assert.deepEqual((await getSueldoDiarioConfig()).diasLibres, ["2026-12-08", "2026-12-25", "2027-01-01"]);
   });
 
-  test("al guardar descarta los días que ya pasaron para que la lista no crezca", async () => {
-    await alternarDiaSinSueldo("2026-12-05", hoy);
-    await alternarDiaSinSueldo("2026-12-25", new Date(2026, 11, 20, 12)); // el 5 ya pasó
-    assert.deepEqual((await getSueldoDiarioConfig()).diasLibres, ["2026-12-25"]);
+  test("permite apagar un día anterior a hoy dentro del mes actual", async () => {
+    assert.equal(await alternarDiaSinSueldo("2026-12-02", hoy), "sin_sueldo");
+    assert.deepEqual((await getSueldoDiarioConfig()).diasLibres, ["2026-12-02"]);
   });
 
-  test("rechaza fechas inválidas y un día que ya pasó, sin tocar nada", async () => {
+  test("al guardar descarta los días de meses que ya pasaron para que la lista no crezca", async () => {
+    await alternarDiaSinSueldo("2026-12-05", hoy);
+    await alternarDiaSinSueldo("2027-01-10", new Date(2027, 0, 20, 12)); // diciembre ya quedó atrás
+    assert.deepEqual((await getSueldoDiarioConfig()).diasLibres, ["2027-01-10"]);
+  });
+
+  test("rechaza fechas inválidas y días de un mes que ya pasó, sin tocar nada", async () => {
     await assert.rejects(alternarDiaSinSueldo("hola", hoy), /fecha/i);
-    await assert.rejects(alternarDiaSinSueldo("2026-12-03", hoy), /pasó/);
+    await assert.rejects(alternarDiaSinSueldo("2026-11-30", hoy), /mes que ya pasó/);
     assert.deepEqual((await getSueldoDiarioConfig()).diasLibres, []);
   });
 

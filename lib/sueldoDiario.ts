@@ -50,16 +50,17 @@ export async function setSueldoDomingos(incluir: boolean): Promise<void> {
 
 /**
  * Saca el sueldo de un día (feriado, día que no se trabaja) o se lo vuelve a
- * poner. Sólo días de hoy en adelante: lo pasado ya no se prevé. Aprovecha para
- * descartar los días libres que ya pasaron, así la lista no crece para siempre.
+ * poner. Vale para cualquier día del mes actual o de los siguientes (el mes se
+ * ve entero); los meses que ya pasaron no se tocan. Aprovecha para descartar
+ * los días libres de meses pasados, así la lista no crece para siempre.
  */
 export async function alternarDiaSinSueldo(
   fecha: string,
   hoy: Date = new Date(),
 ): Promise<"sin_sueldo" | "con_sueldo"> {
   if (!esFechaValida(fecha)) throw new Error("La fecha no es válida.");
-  const desde = fechaIso(hoy.getFullYear(), hoy.getMonth(), hoy.getDate());
-  if (fecha < desde) throw new Error("Ese día ya pasó.");
+  const desde = fechaIso(hoy.getFullYear(), hoy.getMonth(), 1);
+  if (fecha < desde) throw new Error("Ese día es de un mes que ya pasó.");
 
   return bovedaDB.transaction("rw", bovedaDB.configuracion, async () => {
     const vigentes = leerDiasLibres(await getConfig(CLAVE_SUELDO_DIAS_LIBRES)).filter((f) => f >= desde);

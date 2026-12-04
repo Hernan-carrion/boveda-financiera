@@ -433,21 +433,28 @@ describe("sueldo diario automático", () => {
   const conSueldo = (extra: Partial<DatosCalendario> = {}, c: Partial<ConfigSueldoDiario> = {}) =>
     datos({ sueldoDiario: cfg(c), ...extra });
 
-  test("prevé un ingreso por cada día, domingos incluidos, de hoy en adelante", () => {
+  test("prevé un ingreso por cada día del mes entero, domingos incluidos", () => {
     const o = sueldoDiarioEnMes(cfg(), dic, new Date(2026, 11, 10, 12)); // jueves 10
-    assert.equal(o.length, 22); // 10..31
+    assert.equal(o.length, 31);
     assert.deepEqual(
       [o[0].fecha, o[0].tipo, o[0].monto, o[0].moneda, o[0].titulo, o[0].origen],
-      ["2026-12-10", "ingreso", 40000, "ARS", "Sueldo", "sueldo_diario"],
+      ["2026-12-01", "ingreso", 40000, "ARS", "Sueldo", "sueldo_diario"],
     );
     assert.ok(o.some((x) => x.fecha === "2026-12-13")); // domingo
-    assert.ok(o.every((x) => !x.cumplida && x.repite));
+    assert.ok(o.every((x) => x.repite));
+  });
+
+  test("los días anteriores a hoy vienen cumplidos (ya son reales); hoy y los siguientes, pendientes", () => {
+    const o = sueldoDiarioEnMes(cfg(), dic, new Date(2026, 11, 10, 23, 59));
+    assert.ok(o.filter((x) => x.fecha < "2026-12-10").every((x) => x.cumplida));
+    assert.ok(o.filter((x) => x.fecha >= "2026-12-10").every((x) => !x.cumplida));
+    assert.equal(o.filter((x) => x.cumplida).length, 9); // del 1 al 9
   });
 
   test("con domingos apagado se saltea todos los domingos", () => {
     const o = sueldoDiarioEnMes(cfg({ domingos: false }), dic, new Date(2026, 11, 10, 12));
-    assert.equal(o.length, 19); // 22 menos los domingos 13, 20 y 27
-    assert.ok(!o.some((x) => ["2026-12-13", "2026-12-20", "2026-12-27"].includes(x.fecha)));
+    assert.equal(o.length, 27); // 31 menos los domingos 6, 13, 20 y 27
+    assert.ok(!o.some((x) => ["2026-12-06", "2026-12-13", "2026-12-20", "2026-12-27"].includes(x.fecha)));
   });
 
   test("los días libres (feriados, días que no trabaja) no tienen sueldo", () => {
@@ -458,12 +465,6 @@ describe("sueldo diario automático", () => {
 
   test("un día libre de otro mes no afecta a éste", () => {
     assert.equal(sueldoDiarioEnMes(cfg({ diasLibres: ["2027-01-01"] }), dic, HOY).length, 31);
-  });
-
-  test("hoy cuenta; los días anteriores del mes no (ya son reales)", () => {
-    const o = sueldoDiarioEnMes(cfg(), dic, new Date(2026, 11, 10, 23, 59));
-    assert.equal(o[0].fecha, "2026-12-10");
-    assert.ok(o.every((x) => x.fecha >= "2026-12-10"));
   });
 
   test("un mes futuro entero, y un mes pasado nada", () => {
@@ -490,6 +491,18 @@ describe("sueldo diario automático", () => {
     const t = totalesDelMes(ocurrenciasDelMes(conSueldo(), dic, HOY)).ARS;
     assert.equal(t?.ingresos, 31 * 40000);
     assert.equal(t?.libre, 31 * 40000);
+  });
+
+  test("a mitad de mes los totales siguen mostrando el mes completo", () => {
+    const hoy = new Date(2026, 11, 20, 12);
+    const t = totalesDelMes(ocurrenciasDelMes(conSueldo(), dic, hoy)).ARS;
+    assert.equal(t?.ingresos, 31 * 40000);
+  });
+
+  test("pero el saldo estimado sólo suma lo que falta (lo anterior ya está en las cuentas)", () => {
+    const hoy = new Date(2026, 11, 20, 12);
+    const p = proyectarSaldo(conSueldo(), [cuenta({ saldo: 0 })], dic, hoy).ARS;
+    assert.equal(p?.ingresos, 12 * 40000); // del 20 al 31
   });
 
   test("un sueldo marcado a mano ese día reemplaza al automático (no se duplica)", () => {
@@ -535,10 +548,12 @@ describe("sueldo diario automático", () => {
 
 describe("diaConSueldoAutomatico (qué días ofrecen el interruptor)", () => {
   const hoy = new Date(2026, 11, 10, 12); // jueves
-  test("hoy y los días futuros sí; los pasados no", () => {
+  test("cualquier día del mes actual o de los siguientes sí; de meses pasados no", () => {
     assert.equal(diaConSueldoAutomatico("2026-12-10", true, hoy), true);
     assert.equal(diaConSueldoAutomatico("2026-12-24", true, hoy), true);
-    assert.equal(diaConSueldoAutomatico("2026-12-09", true, hoy), false);
+    assert.equal(diaConSueldoAutomatico("2026-12-01", true, hoy), true); // ya pasó, pero es de este mes
+    assert.equal(diaConSueldoAutomatico("2027-03-05", true, hoy), true);
+    assert.equal(diaConSueldoAutomatico("2026-11-30", true, hoy), false);
   });
   test("un domingo depende de si los domingos están incluidos", () => {
     assert.equal(diaConSueldoAutomatico("2026-12-13", true, hoy), true);

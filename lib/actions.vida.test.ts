@@ -151,6 +151,65 @@ describe("avisarRecordatoriosProximos", () => {
     assert.equal((await bovedaDB.recordatorios.get(id))?.fecha, "2027-01-10");
   });
 
+  describe("un recordatorio mensual del 31", () => {
+    const abrirApp = (y: number, m0: number, d: number) => avisarRecordatoriosProximos(new Date(y, m0, d, 12));
+    const fecha = async (id: number) => (await bovedaDB.recordatorios.get(id))?.fecha;
+
+    test("abriendo la app todos los meses vuelve al 31 después de febrero", async () => {
+      const id = await nuevo({ fecha: "2026-01-31", repetir: "mensual", dias_aviso: 0 });
+      await abrirApp(2026, 1, 1);
+      assert.equal(await fecha(id), "2026-02-28");
+      await abrirApp(2026, 2, 1);
+      assert.equal(await fecha(id), "2026-03-31");
+      await abrirApp(2026, 3, 1);
+      assert.equal(await fecha(id), "2026-04-30");
+      await abrirApp(2026, 4, 1);
+      assert.equal(await fecha(id), "2026-05-31");
+    });
+
+    test("guarda el ancla sólo mientras la fecha está recortada", async () => {
+      const id = await nuevo({ fecha: "2026-01-31", repetir: "mensual", dias_aviso: 0 });
+      await abrirApp(2026, 1, 1);
+      assert.equal((await bovedaDB.recordatorios.get(id))?.dia_ancla, 31);
+    });
+
+    test("un recordatorio común no recibe ancla", async () => {
+      const id = await nuevo({ fecha: "2026-11-10", repetir: "mensual", dias_aviso: 0 });
+      await abrirApp(2026, 11, 15);
+      assert.equal((await bovedaDB.recordatorios.get(id))?.dia_ancla, undefined);
+    });
+
+    test("editar la fecha o la repetición descarta el ancla", async () => {
+      const id = await nuevo({ fecha: "2026-01-31", repetir: "mensual", dias_aviso: 0 });
+      await abrirApp(2026, 1, 1);
+      await actualizarRecordatorio(id, { fecha: "2026-03-15" });
+      assert.equal((await bovedaDB.recordatorios.get(id))?.dia_ancla ?? null, null);
+      await abrirApp(2026, 2, 16);
+      assert.equal(await fecha(id), "2026-04-15");
+    });
+
+    test("pasar un recordatorio a 'anual' también descarta el ancla", async () => {
+      const id = await nuevo({ fecha: "2026-01-31", repetir: "mensual", dias_aviso: 0 });
+      await abrirApp(2026, 1, 1);
+      await actualizarRecordatorio(id, { repetir: "anual" });
+      assert.equal((await bovedaDB.recordatorios.get(id))?.dia_ancla ?? null, null);
+    });
+
+    test("reenviar la misma fecha y repetición (guardar sin cambios) conserva el ancla", async () => {
+      const id = await nuevo({ fecha: "2026-01-31", repetir: "mensual", dias_aviso: 0 });
+      await abrirApp(2026, 1, 1);
+      await actualizarRecordatorio(id, { fecha: "2026-02-28", repetir: "mensual", titulo: "Alquiler" });
+      assert.equal((await bovedaDB.recordatorios.get(id))?.dia_ancla, 31);
+    });
+
+    test("cambiar sólo el título no toca el ancla", async () => {
+      const id = await nuevo({ fecha: "2026-01-31", repetir: "mensual", dias_aviso: 0 });
+      await abrirApp(2026, 1, 1);
+      await actualizarRecordatorio(id, { titulo: "Alquiler" });
+      assert.equal((await bovedaDB.recordatorios.get(id))?.dia_ancla, 31);
+    });
+  });
+
   test("ignora los inactivos y los eliminados", async () => {
     const a = await nuevo();
     const b = await nuevo();

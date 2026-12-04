@@ -205,6 +205,8 @@ create table if not exists public.recordatorios (
 );
 
 alter table public.recordatorios add column if not exists ultimo_push_fecha text;
+-- Día original (29-31) cuando la fecha quedó recortada al fin de un mes corto.
+alter table public.recordatorios add column if not exists dia_ancla integer;
 
 create table if not exists public.notas (
   id           bigint primary key,

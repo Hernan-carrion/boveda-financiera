@@ -290,6 +290,14 @@ export interface Recordatorio extends Sincronizable {
    * push real) y no deben pisarse entre sí.
    */
   ultimo_push_fecha?: string;
+  /**
+   * Día del mes original (29, 30 o 31) cuando `fecha` quedó recortada al
+   * último día de un mes corto — sin esto un "31 de cada mes" se corría al 28
+   * tras febrero y ya no volvía. Sólo se guarda mientras la fecha está
+   * recortada; si `fecha` no coincide con el ancla recortada (se editó a
+   * mano) se ignora. `null` = descartada. Ver `diaAnclaVigente`.
+   */
+  dia_ancla?: number | null;
   eliminado?: boolean;
 }
 

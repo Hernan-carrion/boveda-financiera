@@ -42,10 +42,20 @@ export interface DatosCalendario {
   tarjetas: Tarjeta[];
   deudas: DeudaTarjeta[];
   /**
-   * Lo que se cobra por día trabajado (ARS). Si está, el calendario prevé solo
-   * un ingreso de sueldo cada día laboral (lunes a sábado) de hoy en adelante.
+   * Si está, el calendario prevé solo un ingreso de sueldo por día de hoy en
+   * adelante (ver `sueldoDiarioEnMes`).
    */
-  sueldoDiario?: number;
+  sueldoDiario?: ConfigSueldoDiario;
+}
+
+/** Cómo se prevé el sueldo automático de cada día. */
+export interface ConfigSueldoDiario {
+  /** Lo que se cobra por día trabajado (ARS). Sin monto no se prevé nada. */
+  monto: number;
+  /** Si los domingos también cuentan. */
+  domingos: boolean;
+  /** Días ("yyyy-MM-dd") sin sueldo: feriados, o días que no se trabaja. */
+  diasLibres: string[];
 }
 
 export interface Ocurrencia {
@@ -278,28 +288,44 @@ export function resumenSueldos(
 }
 
 /**
- * Cobro previsto de cada día laboral (lunes a sábado, como en la cuenta
- * sueldo) del mes, de hoy en adelante: lo anterior ya es real y proyectarlo
- * inflaría el saldo estimado. Sin monto (0, negativo o NaN) no prevé nada.
+ * ¿Un sueldo automático puede caer en este día? Sí desde hoy en adelante (lo
+ * anterior ya es real), salvo los domingos si están apagados. No mira los días
+ * libres: sirve para decidir si ofrecer el interruptor de ese día.
+ */
+export function diaConSueldoAutomatico(
+  fecha: string,
+  domingos: boolean,
+  hoy: Date = new Date(),
+): boolean {
+  const f = partesFecha(fecha);
+  if (!f) return false;
+  if (!domingos && new Date(f.y, f.m0, f.d).getDay() === 0) return false;
+  return fecha >= fechaIso(hoy.getFullYear(), hoy.getMonth(), hoy.getDate());
+}
+
+/**
+ * Cobro previsto de cada día del mes, de hoy en adelante: lo anterior ya es
+ * real y proyectarlo inflaría el saldo estimado. Se saltean los domingos si
+ * están apagados y los días libres (feriados, días que no se trabaja). Sin
+ * monto (0, negativo o NaN) no prevé nada.
  */
 export function sueldoDiarioEnMes(
-  monto: number,
+  config: ConfigSueldoDiario,
   key: MonthKey,
   hoy: Date = new Date(),
 ): Ocurrencia[] {
-  if (!(monto > 0)) return [];
-  const desde = fechaIso(hoy.getFullYear(), hoy.getMonth(), hoy.getDate());
+  if (!(config.monto > 0)) return [];
+  const libres = new Set(config.diasLibres);
   const out: Ocurrencia[] = [];
   for (let dia = 1; dia <= diasEnMes(key.year, key.month); dia++) {
-    if (new Date(key.year, key.month, dia).getDay() === 0) continue; // domingo
     const fecha = fechaIso(key.year, key.month, dia);
-    if (fecha < desde) continue;
+    if (!diaConSueldoAutomatico(fecha, config.domingos, hoy) || libres.has(fecha)) continue;
     out.push({
       clave: `sd-${fecha}`,
       fecha,
       tipo: "ingreso",
       titulo: TITULO_SUELDO,
-      monto,
+      monto: config.monto,
       moneda: "ARS",
       origen: "sueldo_diario",
       cumplida: false,
@@ -321,9 +347,9 @@ export function ocurrenciasDelMes(
 ): Ocurrencia[] {
   const manuales = previsionesEnMes(datos.previsiones, key);
   const diasConSueldoManual = new Set(manuales.filter(esOcurrenciaSueldo).map((o) => o.fecha));
-  const sueldoAutomatico = sueldoDiarioEnMes(datos.sueldoDiario ?? 0, key, hoy).filter(
-    (o) => !diasConSueldoManual.has(o.fecha),
-  );
+  const sueldoAutomatico = (
+    datos.sueldoDiario ? sueldoDiarioEnMes(datos.sueldoDiario, key, hoy) : []
+  ).filter((o) => !diasConSueldoManual.has(o.fecha));
   return ordenar([
     ...manuales,
     ...suscripcionesEnMes(datos.suscripciones, key, hoy),

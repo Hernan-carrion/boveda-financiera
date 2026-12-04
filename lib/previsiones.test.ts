@@ -16,6 +16,8 @@ import {
   suscripcionesEnMes,
   tarjetasEnMes,
   totalesDelMes,
+  diaConSueldoAutomatico,
+  type ConfigSueldoDiario,
   type DatosCalendario,
 } from "./previsiones.ts";
 
@@ -422,50 +424,72 @@ describe("sueldos marcados en el calendario", () => {
 });
 
 describe("sueldo diario automático", () => {
-  const conSueldo = (extra: Partial<DatosCalendario> = {}) => datos({ sueldoDiario: 40000, ...extra });
+  const cfg = (extra: Partial<ConfigSueldoDiario> = {}): ConfigSueldoDiario => ({
+    monto: 40000,
+    domingos: true,
+    diasLibres: [],
+    ...extra,
+  });
+  const conSueldo = (extra: Partial<DatosCalendario> = {}, c: Partial<ConfigSueldoDiario> = {}) =>
+    datos({ sueldoDiario: cfg(c), ...extra });
 
-  test("prevé un ingreso por cada día laboral (lunes a sábado) de hoy en adelante", () => {
-    const o = sueldoDiarioEnMes(40000, dic, new Date(2026, 11, 10, 12)); // jueves 10
-    assert.equal(o.length, 19); // 22 días (10..31) menos los domingos 13, 20 y 27
+  test("prevé un ingreso por cada día, domingos incluidos, de hoy en adelante", () => {
+    const o = sueldoDiarioEnMes(cfg(), dic, new Date(2026, 11, 10, 12)); // jueves 10
+    assert.equal(o.length, 22); // 10..31
     assert.deepEqual(
       [o[0].fecha, o[0].tipo, o[0].monto, o[0].moneda, o[0].titulo, o[0].origen],
       ["2026-12-10", "ingreso", 40000, "ARS", "Sueldo", "sueldo_diario"],
     );
-    assert.ok(!o.some((x) => ["2026-12-13", "2026-12-20", "2026-12-27"].includes(x.fecha)));
+    assert.ok(o.some((x) => x.fecha === "2026-12-13")); // domingo
     assert.ok(o.every((x) => !x.cumplida && x.repite));
   });
 
+  test("con domingos apagado se saltea todos los domingos", () => {
+    const o = sueldoDiarioEnMes(cfg({ domingos: false }), dic, new Date(2026, 11, 10, 12));
+    assert.equal(o.length, 19); // 22 menos los domingos 13, 20 y 27
+    assert.ok(!o.some((x) => ["2026-12-13", "2026-12-20", "2026-12-27"].includes(x.fecha)));
+  });
+
+  test("los días libres (feriados, días que no trabaja) no tienen sueldo", () => {
+    const o = sueldoDiarioEnMes(cfg({ diasLibres: ["2026-12-25", "2026-12-08"] }), dic, HOY);
+    assert.equal(o.length, 31 - 2);
+    assert.ok(!o.some((x) => x.fecha === "2026-12-25" || x.fecha === "2026-12-08"));
+  });
+
+  test("un día libre de otro mes no afecta a éste", () => {
+    assert.equal(sueldoDiarioEnMes(cfg({ diasLibres: ["2027-01-01"] }), dic, HOY).length, 31);
+  });
+
   test("hoy cuenta; los días anteriores del mes no (ya son reales)", () => {
-    const o = sueldoDiarioEnMes(40000, dic, new Date(2026, 11, 10, 23, 59));
+    const o = sueldoDiarioEnMes(cfg(), dic, new Date(2026, 11, 10, 23, 59));
     assert.equal(o[0].fecha, "2026-12-10");
     assert.ok(o.every((x) => x.fecha >= "2026-12-10"));
   });
 
   test("un mes futuro entero, y un mes pasado nada", () => {
-    assert.equal(sueldoDiarioEnMes(40000, { year: 2027, month: 0 }, HOY).length, 26); // 31 − 5 domingos
-    assert.deepEqual(sueldoDiarioEnMes(40000, { year: 2026, month: 10 }, HOY), []);
+    assert.equal(sueldoDiarioEnMes(cfg(), { year: 2027, month: 0 }, HOY).length, 31);
+    assert.equal(sueldoDiarioEnMes(cfg({ domingos: false }), { year: 2027, month: 0 }, HOY).length, 26); // 31 − 5 domingos
+    assert.deepEqual(sueldoDiarioEnMes(cfg(), { year: 2026, month: 10 }, HOY), []);
   });
 
-  test("sin monto (0 o negativo) no prevé nada", () => {
-    assert.deepEqual(sueldoDiarioEnMes(0, dic, HOY), []);
-    assert.deepEqual(sueldoDiarioEnMes(-5, dic, HOY), []);
-    assert.deepEqual(sueldoDiarioEnMes(Number.NaN, dic, HOY), []);
+  test("sin monto (0, negativo o NaN) no prevé nada", () => {
+    for (const monto of [0, -5, Number.NaN]) assert.deepEqual(sueldoDiarioEnMes(cfg({ monto }), dic, HOY), []);
   });
 
   test("las claves son únicas dentro del mes", () => {
-    const claves = sueldoDiarioEnMes(40000, dic, HOY).map((o) => o.clave);
+    const claves = sueldoDiarioEnMes(cfg(), dic, HOY).map((o) => o.clave);
     assert.equal(new Set(claves).size, claves.length);
   });
 
   test("ocurrenciasDelMes lo incluye sólo si datos.sueldoDiario está definido", () => {
-    assert.equal(ocurrenciasDelMes(conSueldo(), dic, HOY).length, 27);
+    assert.equal(ocurrenciasDelMes(conSueldo(), dic, HOY).length, 31);
     assert.equal(ocurrenciasDelMes(datos(), dic, HOY).length, 0);
   });
 
   test("entra en los totales del mes como ingreso", () => {
     const t = totalesDelMes(ocurrenciasDelMes(conSueldo(), dic, HOY)).ARS;
-    assert.equal(t?.ingresos, 27 * 40000);
-    assert.equal(t?.libre, 27 * 40000);
+    assert.equal(t?.ingresos, 31 * 40000);
+    assert.equal(t?.libre, 31 * 40000);
   });
 
   test("un sueldo marcado a mano ese día reemplaza al automático (no se duplica)", () => {
@@ -474,7 +498,7 @@ describe("sueldo diario automático", () => {
     const del10 = o.filter((x) => x.fecha === "2026-12-10" && x.tipo === "ingreso");
     assert.equal(del10.length, 1);
     assert.deepEqual([del10[0].origen, del10[0].monto], ["manual", 20000]);
-    assert.equal(o.filter((x) => x.origen === "sueldo_diario").length, 26);
+    assert.equal(o.filter((x) => x.origen === "sueldo_diario").length, 30);
   });
 
   test("otra previsión de ingreso ese día (que no es 'Sueldo') convive con el automático", () => {
@@ -496,14 +520,31 @@ describe("sueldo diario automático", () => {
     assert.equal(sueldosPorDia(o).size, 0);
   });
 
-  test("proyectarSaldo suma lo que falta cobrar hasta fin de mes", () => {
-    const p = proyectarSaldo(conSueldo(), [cuenta({ saldo: 10000 })], dic, new Date(2026, 11, 20, 12)).ARS;
-    assert.equal(p?.ingresos, 10 * 40000); // del 20 (domingo) al 31: 21-26 y 28-31
-    assert.equal(p?.saldoEstimado, 10000 + 10 * 40000);
+  test("proyectarSaldo suma lo que falta cobrar hasta fin de mes, sin los días libres", () => {
+    const hoy = new Date(2026, 11, 20, 12);
+    const p = proyectarSaldo(conSueldo({}, { diasLibres: ["2026-12-25"] }), [cuenta({ saldo: 10000 })], dic, hoy).ARS;
+    assert.equal(p?.ingresos, 11 * 40000); // del 20 al 31 son 12 días, menos el 25
+    assert.equal(p?.saldoEstimado, 10000 + 11 * 40000);
   });
 
   test("proximasOcurrencias no lista el sueldo diario (taparía lo importante)", () => {
     const o = proximasOcurrencias(conSueldo({ previsiones: [prev({ fecha: "2026-12-03" })] }), 7, HOY);
     assert.deepEqual(o.map((x) => x.origen), ["manual"]);
+  });
+});
+
+describe("diaConSueldoAutomatico (qué días ofrecen el interruptor)", () => {
+  const hoy = new Date(2026, 11, 10, 12); // jueves
+  test("hoy y los días futuros sí; los pasados no", () => {
+    assert.equal(diaConSueldoAutomatico("2026-12-10", true, hoy), true);
+    assert.equal(diaConSueldoAutomatico("2026-12-24", true, hoy), true);
+    assert.equal(diaConSueldoAutomatico("2026-12-09", true, hoy), false);
+  });
+  test("un domingo depende de si los domingos están incluidos", () => {
+    assert.equal(diaConSueldoAutomatico("2026-12-13", true, hoy), true);
+    assert.equal(diaConSueldoAutomatico("2026-12-13", false, hoy), false);
+  });
+  test("una fecha inválida no", () => {
+    assert.equal(diaConSueldoAutomatico("hola", true, hoy), false);
   });
 });

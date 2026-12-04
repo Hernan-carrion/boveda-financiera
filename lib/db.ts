@@ -521,6 +521,12 @@ export const CLAVE_MONTO_SUELDO = "monto_sueldo";
 /** Claves en `configuracion` para las tarifas por día de la cuenta sueldo. */
 export const CLAVE_TARIFA_MEDIO_TURNO = "tarifa_medio_turno";
 export const CLAVE_TARIFA_TURNO_COMPLETO = "tarifa_turno_completo";
+/**
+ * Claves en `configuracion` del sueldo diario automático del calendario:
+ * "1"/"0" si los domingos cuentan, y un JSON con los días ("yyyy-MM-dd") sin sueldo.
+ */
+export const CLAVE_SUELDO_DOMINGOS = "sueldo_diario_domingos";
+export const CLAVE_SUELDO_DIAS_LIBRES = "sueldo_diario_dias_libres";
 
 /**
  * Las filas iniciales llevan un timestamp "de época" a propósito: son valores

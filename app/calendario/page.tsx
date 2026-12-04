@@ -41,6 +41,7 @@ import EditarPrevisionModal from "@/components/EditarPrevisionModal";
 import FilaOcurrencia from "@/components/FilaOcurrencia";
 import Interruptor from "@/components/Interruptor";
 import PrevisionForm from "@/components/PrevisionForm";
+import SugeridasArgentina from "@/components/SugeridasArgentina";
 import { PrevistoVsReal, SaldoEstimado } from "@/components/ProyeccionCalendario";
 
 const MONEDAS: Moneda[] = ["ARS", "USD"];
@@ -293,6 +294,8 @@ export default function CalendarioPage() {
           </ul>
         )}
       </section>
+
+      <SugeridasArgentina previsiones={previsiones ?? []} />
 
       <section>
         <SectionTitle>Agregar una previsión</SectionTitle>

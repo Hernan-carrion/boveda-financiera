@@ -50,11 +50,11 @@ export interface DatosCalendario {
   /** Feriados por fecha ("yyyy-MM-dd"): se muestran como notas del mes. */
   feriados?: Record<string, Feriado>;
   /**
-   * Días ("yyyy-MM-dd") en que ya se registró el cobro del sueldo: el sueldo
-   * automático de ese día cuenta como cumplido, así no se suma dos veces (ya
-   * está en la cuenta). Ver `diasConSueldoCobrado`.
+   * Lo que ya se cobró de sueldo cada día ("yyyy-MM-dd" → pesos): se descuenta
+   * del sueldo automático de ese día, así no se suma dos veces (ya está en la
+   * cuenta). Ver `sueldoCobradoPorDia`.
    */
-  diasConSueldoCobrado?: string[];
+  sueldoCobradoPorDia?: Record<string, number>;
 }
 
 /** Cómo se prevé el sueldo automático de cada día. */
@@ -328,10 +328,9 @@ export function sueldoDiarioEnMes(
   config: ConfigSueldoDiario,
   key: MonthKey,
   hoy: Date = new Date(),
-  cobrados: readonly string[] = [],
+  cobrados: Readonly<Record<string, number>> = {},
 ): Ocurrencia[] {
   if (!(config.monto > 0)) return [];
-  const yaCobrados = new Set(cobrados);
   const libres = new Set(config.diasLibres);
   const feriados = new Set(config.feriados);
   const trabajados = new Set(config.feriadosTrabajados);
@@ -341,15 +340,18 @@ export function sueldoDiarioEnMes(
     const fecha = fechaIso(key.year, key.month, dia);
     if (!diaConSueldoAutomatico(fecha, config.domingos, hoy) || libres.has(fecha)) continue;
     if (feriados.has(fecha) && !trabajados.has(fecha)) continue;
+    // Lo cobrado ese día ya está en la cuenta: sólo queda previsto el resto (si no, nada).
+    const cobrado = cobrados[fecha] ?? 0;
+    const falta = config.monto - cobrado;
     out.push({
       clave: `sd-${fecha}`,
       fecha,
       tipo: "ingreso",
       titulo: TITULO_SUELDO,
-      monto: config.monto,
+      monto: falta > 0 && cobrado > 0 ? falta : config.monto,
       moneda: "ARS",
       origen: "sueldo_diario",
-      cumplida: fecha < desdeHoy || yaCobrados.has(fecha),
+      cumplida: fecha < desdeHoy || falta <= 0,
       repite: true,
     });
   }
@@ -394,7 +396,7 @@ export function ocurrenciasDelMes(
   const diasConSueldoManual = new Set(manuales.filter(esOcurrenciaSueldo).map((o) => o.fecha));
   const sueldoAutomatico = (
     datos.sueldoDiario
-      ? sueldoDiarioEnMes(datos.sueldoDiario, key, hoy, datos.diasConSueldoCobrado)
+      ? sueldoDiarioEnMes(datos.sueldoDiario, key, hoy, datos.sueldoCobradoPorDia)
       : []
   ).filter((o) => !diasConSueldoManual.has(o.fecha));
   return ordenar([
@@ -544,16 +546,45 @@ export function saldoPorDia(
   return out;
 }
 
-/** Días (hora local) en que se registró un cobro de sueldo en pesos, sin repetir. */
-export function diasConSueldoCobrado(transacciones: Transaccion[]): string[] {
-  const dias = new Set<string>();
+/** Pesos cobrados de sueldo cada día (hora local), sumando todos los cobros registrados ese día. */
+export function sueldoCobradoPorDia(transacciones: Transaccion[]): Record<string, number> {
+  const dias: Record<string, number> = {};
   for (const t of transacciones) {
     if (t.eliminado || t.tipo !== "ingreso" || t.moneda !== "ARS" || t.categoria !== "Sueldo") continue;
     const d = new Date(t.fecha);
     if (Number.isNaN(d.getTime())) continue;
-    dias.add(fechaIso(d.getFullYear(), d.getMonth(), d.getDate()));
+    const dia = fechaIso(d.getFullYear(), d.getMonth(), d.getDate());
+    dias[dia] = (dias[dia] ?? 0) + Math.abs(t.monto);
   }
-  return [...dias];
+  return dias;
+}
+
+/** Cómo viene el sueldo de hoy: lo que prevé el calendario, lo que ya cobraste y lo que falta. */
+export interface SueldoDeHoy {
+  previsto: number;
+  cobrado: number;
+  /** Lo que falta cobrar (nunca negativo). */
+  falta: number;
+}
+
+/**
+ * Sueldo de hoy para el botón "Cobrar sueldo" del dashboard: lo previsto es
+ * el sueldo que el calendario pone en el día (automático o marcado a mano) y
+ * lo cobrado, los cobros de sueldo registrados hoy.
+ */
+export function sueldoDeHoy(
+  datos: DatosCalendario,
+  transacciones: Transaccion[],
+  hoy: Date = new Date(),
+): SueldoDeHoy {
+  const fecha = fechaIso(hoy.getFullYear(), hoy.getMonth(), hoy.getDate());
+  // Sin descontar lo cobrado: acá se quiere el sueldo entero del día.
+  const sinCobros: DatosCalendario = { ...datos, sueldoCobradoPorDia: undefined };
+  const previsto = ocurrenciasDelMes(sinCobros, monthKey(hoy), hoy)
+    .filter((o) => o.fecha === fecha && (o.origen === "sueldo_diario" || esOcurrenciaSueldo(o)))
+    .reduce((s, o) => s + o.monto, 0);
+  const cobrado = sueldoCobradoPorDia(transacciones)[fecha] ?? 0;
+  return { previsto, cobrado, falta: Math.max(0, previsto - cobrado) };
 }
 
 /** Cuántos días de diferencia puede haber entre un movimiento y su previsión para darlos por el mismo. */

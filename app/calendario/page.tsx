@@ -14,7 +14,6 @@ import { alternarDiaSinSueldo, getSueldoDiarioConfig, setSueldoDomingos } from "
 import {
   agruparPorDia,
   compararMes,
-  diasConSueldoCobrado,
   diaConSueldoAutomatico,
   esOcurrenciaSueldo,
   fechaIso,
@@ -22,6 +21,7 @@ import {
   proyectarSaldo,
   realDelMes,
   saldosDelCalendario,
+  sueldoCobradoPorDia,
   resumenSueldos,
   sueldosPorDia,
   totalesDelMes,
@@ -85,7 +85,7 @@ export default function CalendarioPage() {
       deudas: deudas ?? [],
       sueldoDiario,
       feriados: FERIADOS,
-      diasConSueldoCobrado: diasConSueldoCobrado(transacciones ?? []),
+      sueldoCobradoPorDia: sueldoCobradoPorDia(transacciones ?? []),
     }),
     [previsiones, suscripciones, tarjetas, deudas, sueldoDiario, transacciones],
   );

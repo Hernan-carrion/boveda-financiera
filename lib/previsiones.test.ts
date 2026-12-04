@@ -12,7 +12,8 @@ import {
   proximasOcurrencias,
   proyectarSaldo,
   realDelMes,
-  diasConSueldoCobrado,
+  sueldoCobradoPorDia,
+  sueldoDeHoy,
   previsionParaConciliar,
   saldoPorDia,
   saldoRealPorDia,
@@ -951,21 +952,21 @@ describe("sueldo ya cobrado (no se suma dos veces)", () => {
     ...extra,
   });
 
-  test("diasConSueldoCobrado toma sólo ingresos de la categoría Sueldo en pesos, sin eliminados ni repetidos", () => {
-    const dias = diasConSueldoCobrado([
+  test("sueldoCobradoPorDia suma sólo ingresos de la categoría Sueldo en pesos, sin eliminados", () => {
+    const dias = sueldoCobradoPorDia([
       sueldo(4),
-      sueldo(4, { id: 99 }),
+      sueldo(4, { id: 99, monto: 5000 }),
       sueldo(3, { eliminado: true }),
       sueldo(2, { categoria: "Comisión" }),
       sueldo(1, { tipo: "egreso" }),
       sueldo(5, { moneda: "USD" }),
       sueldo(6, { fecha: "no-es-fecha" }),
     ]);
-    assert.deepEqual(dias, ["2026-12-04"]);
+    assert.deepEqual(dias, { "2026-12-04": 45000 });
   });
 
   test("el sueldo automático de un día ya cobrado cuenta como cumplido; los demás siguen pendientes", () => {
-    const o = sueldoDiarioEnMes(cfg, dic, hoy, ["2026-12-04"]);
+    const o = sueldoDiarioEnMes(cfg, dic, hoy, { "2026-12-04": 40000 });
     assert.equal(o.find((x) => x.fecha === "2026-12-04")?.cumplida, true);
     assert.equal(o.find((x) => x.fecha === "2026-12-05")?.cumplida, false);
   });
@@ -973,9 +974,69 @@ describe("sueldo ya cobrado (no se suma dos veces)", () => {
   test("el saldo estimado no suma el sueldo de hoy si ya lo cobraste (ya está en la cuenta)", () => {
     const ctas = [cuenta({ saldo: 88500 })];
     const sin = saldoPorDia(datos({ sueldoDiario: cfg }), ctas, dic, hoy);
-    const con = saldoPorDia(datos({ sueldoDiario: cfg, diasConSueldoCobrado: ["2026-12-04"] }), ctas, dic, hoy);
+    const con = saldoPorDia(datos({ sueldoDiario: cfg, sueldoCobradoPorDia: { "2026-12-04": 40000 } }), ctas, dic, hoy);
     assert.equal(sin.get("2026-12-04"), 128500); // 88.500 + el sueldo de hoy otra vez
     assert.equal(con.get("2026-12-04"), 88500);
     assert.equal(con.get("2026-12-05"), 128500);
+  });
+});
+
+describe("sueldo cobrado a medias y sueldoDeHoy", () => {
+  const cfg: ConfigSueldoDiario = { monto: 40000, domingos: true, diasLibres: [], feriados: [], feriadosTrabajados: [] };
+  const hoy = new Date(2026, 11, 4, 12); // viernes
+  const cobro = (monto: number, extra: Partial<Transaccion> = {}): Transaccion => ({
+    id: 1,
+    cuenta_id: 1,
+    tipo: "ingreso",
+    monto,
+    moneda: "ARS",
+    categoria: "Sueldo",
+    descripcion: "Cobro de sueldo",
+    fecha: new Date(2026, 11, 4, 10).toISOString(),
+    ...extra,
+  });
+
+  test("un cobro parcial deja previsto sólo lo que falta de ese día", () => {
+    const o = sueldoDiarioEnMes(cfg, dic, hoy, { "2026-12-04": 15000 }).find((x) => x.fecha === "2026-12-04");
+    assert.equal(o?.monto, 25000);
+    assert.equal(o?.cumplida, false);
+  });
+  test("cobrar de más también lo da por cumplido y un día sin cobros no cambia", () => {
+    const o = sueldoDiarioEnMes(cfg, dic, hoy, { "2026-12-04": 50000 });
+    assert.equal(o.find((x) => x.fecha === "2026-12-04")?.cumplida, true);
+    assert.equal(o.find((x) => x.fecha === "2026-12-05")?.monto, 40000);
+  });
+  test("el saldo estimado de hoy suma sólo lo que falta del sueldo", () => {
+    const ctas = [cuenta({ saldo: 55000 })];
+    const m = saldoPorDia(datos({ sueldoDiario: cfg, sueldoCobradoPorDia: { "2026-12-04": 15000 } }), ctas, dic, hoy);
+    assert.equal(m.get("2026-12-04"), 80000);
+  });
+
+  test("sueldoDeHoy: previsto, cobrado y falta", () => {
+    assert.deepEqual(sueldoDeHoy(datos({ sueldoDiario: cfg }), [], hoy), { previsto: 40000, cobrado: 0, falta: 40000 });
+    assert.deepEqual(sueldoDeHoy(datos({ sueldoDiario: cfg }), [cobro(15000)], hoy), {
+      previsto: 40000,
+      cobrado: 15000,
+      falta: 25000,
+    });
+  });
+  test("sueldoDeHoy: cobrar de más no deja falta negativa, y el de otro día no cuenta", () => {
+    const r = sueldoDeHoy(
+      datos({ sueldoDiario: cfg }),
+      [cobro(50000), cobro(40000, { fecha: new Date(2026, 11, 3, 10).toISOString() })],
+      hoy,
+    );
+    assert.deepEqual(r, { previsto: 40000, cobrado: 50000, falta: 0 });
+  });
+  test("sueldoDeHoy: un día sin sueldo previsto (domingo apagado, día libre) da 0", () => {
+    const sinDomingos = { ...cfg, domingos: false };
+    const domingo = new Date(2026, 11, 6, 12);
+    assert.equal(sueldoDeHoy(datos({ sueldoDiario: sinDomingos }), [], domingo).previsto, 0);
+    assert.equal(sueldoDeHoy(datos({ sueldoDiario: { ...cfg, diasLibres: ["2026-12-04"] } }), [], hoy).previsto, 0);
+  });
+  test("sueldoDeHoy: sin sueldo configurado da 0, y un sueldo marcado a mano cuenta", () => {
+    assert.equal(sueldoDeHoy(datos(), [], hoy).previsto, 0);
+    const manual = prev({ id: 3, tipo: "ingreso", titulo: "Sueldo", fecha: "2026-12-04", monto: 30000 });
+    assert.equal(sueldoDeHoy(datos({ previsiones: [manual] }), [], hoy).previsto, 30000);
   });
 });

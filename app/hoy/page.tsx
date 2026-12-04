@@ -11,6 +11,7 @@ import { calcularRacha } from "@/lib/habitos";
 import { proximasOcurrencias } from "@/lib/previsiones";
 import { cn, formatMonedaCompact } from "@/lib/utils";
 import { COLOR_TIPO } from "@/components/PrevisionForm";
+import CierreDelDiaCard from "@/components/CierreDelDiaCard";
 import { diaCorto } from "@/components/FilaOcurrencia";
 import { SectionTitle, EmptyState, PageHeader, LoadingState, inlineLinkCls } from "@/components/ui";
 
@@ -80,6 +81,8 @@ export default function HoyPage() {
         href="/hoy"
         description="Lo que vence hoy: tareas, hábitos y recordatorios."
       />
+      <CierreDelDiaCard />
+
       <section>
         <SectionTitle>Tareas de hoy</SectionTitle>
         {tareas === undefined ? (

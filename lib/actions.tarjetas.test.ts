@@ -149,19 +149,39 @@ describe("borrarCompraTarjeta", () => {
     assert.equal(await bovedaDB.deudas_tarjetas.count(), 0);
   });
 
-  // A diferencia de borrarTransaccion, no mira `eliminado`: un segundo borrado
-  // vuelve a restar la compra y se lleva lo que aportaba otra del mismo período.
-  test(
-    "borrar la misma compra dos veces no resta de más",
-    { todo: "borrarCompraTarjeta no ignora una compra que ya está eliminada" },
-    async () => {
-      const a = Number(await compra({ cuotas_totales: 1, monto_total: 400 }));
-      await compra({ cuotas_totales: 1, monto_total: 600 });
-      await borrarCompraTarjeta(a);
-      await borrarCompraTarjeta(a);
-      assert.deepEqual(await deudas(), { "2026-11": 600 });
-    },
-  );
+  // Igual que borrarTransaccion: un segundo borrado no vuelve a revertir la compra
+  // (se llevaría lo que aportaba otra del mismo período).
+  test("borrar la misma compra dos veces no resta de más", async () => {
+    const a = Number(await compra({ cuotas_totales: 1, monto_total: 400 }));
+    await compra({ cuotas_totales: 1, monto_total: 600 });
+    await borrarCompraTarjeta(a);
+    await borrarCompraTarjeta(a);
+    assert.deepEqual(await deudas(), { "2026-11": 600 });
+  });
+
+  test("dos borrados simultáneos de la misma compra (doble toque) tampoco restan de más", async () => {
+    const a = Number(await compra({ cuotas_totales: 1, monto_total: 400 }));
+    await compra({ cuotas_totales: 1, monto_total: 600 });
+    await Promise.all([borrarCompraTarjeta(a), borrarCompraTarjeta(a)]);
+    assert.deepEqual(await deudas(), { "2026-11": 600 });
+  });
+
+  test("editar una compra ya borrada falla y no le devuelve deuda", async () => {
+    const a = Number(await compra({ cuotas_totales: 1, monto_total: 400 }));
+    await borrarCompraTarjeta(a);
+    await assert.rejects(
+      editarCompraTarjeta(a, {
+        tarjeta_id: 1,
+        descripcion: "x",
+        monto_total: 999,
+        cuotas_totales: 1,
+        moneda: "ARS",
+        periodo_inicio: "2026-11",
+      }),
+      /inexistente/,
+    );
+    assert.deepEqual(await deudas(), { "2026-11": 0 });
+  });
 });
 
 describe("pagarDeudaTarjeta", () => {

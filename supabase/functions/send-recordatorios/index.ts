@@ -17,7 +17,7 @@
 
 import { createClient } from "npm:@supabase/supabase-js@2";
 import webpush from "npm:web-push@3";
-import { addMonths, addYears, differenceInCalendarDays, parseISO } from "npm:date-fns@4";
+import { differenceInCalendarDays, parseISO } from "npm:date-fns@4";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -40,6 +40,8 @@ interface Recordatorio {
   activo: boolean;
   eliminado: boolean | null;
   ultimo_push_fecha: string | null;
+  /** Día original (29-31) cuando `fecha` quedó recortada; ver lib/recordatorios.ts. */
+  dia_ancla: number | null;
 }
 
 interface PushSubscriptionRow {
@@ -63,20 +65,45 @@ function diasHasta(fecha: string, hoyISO: string): number {
   return differenceInCalendarDays(parseISO(fecha), parseISO(hoyISO));
 }
 
-function proximaFecha(fecha: string, repetir: "mensual" | "anual"): string {
-  const base = parseISO(fecha);
-  const siguiente = repetir === "mensual" ? addMonths(base, 1) : addYears(base, 1);
-  return siguiente.toISOString().slice(0, 10);
+const diasEnMesDe = (year: number, mes0: number) => new Date(Date.UTC(year, mes0 + 1, 0)).getUTCDate();
+
+function partesDe(fecha: string): { y: number; m0: number; d: number } {
+  const [y, m, d] = fecha.split("-").map(Number);
+  return { y, m0: m - 1, d };
+}
+
+// Mismo criterio que lib/recordatorios.ts::diaAnclaVigente del cliente.
+function diaAnclaVigente(fecha: string, diaAncla: number | null): number {
+  const { y, m0, d } = partesDe(fecha);
+  if (diaAncla != null && diaAncla > d && d === Math.min(diaAncla, diasEnMesDe(y, m0))) {
+    return diaAncla;
+  }
+  return d;
+}
+
+function sumarPeriodos(fecha: string, repetir: "mensual" | "anual", n: number, ancla: number): string {
+  const { y, m0 } = partesDe(fecha);
+  const total = y * 12 + m0 + (repetir === "mensual" ? n : 12 * n);
+  const y2 = Math.floor(total / 12);
+  const m2 = total % 12;
+  const dia = Math.min(ancla, diasEnMesDe(y2, m2));
+  return `${String(y2).padStart(4, "0")}-${String(m2 + 1).padStart(2, "0")}-${String(dia).padStart(2, "0")}`;
 }
 
 // Mismo algoritmo que lib/recordatorios.ts::avanzarSiVencida del cliente.
-function avanzarSiVencida(fecha: string, repetir: Recordatorio["repetir"], hoyISO: string): string {
+function avanzarSiVencida(
+  fecha: string,
+  repetir: Recordatorio["repetir"],
+  hoyISO: string,
+  diaAncla: number | null,
+): string {
   if (repetir === "ninguna") return fecha;
+  const ancla = diaAnclaVigente(fecha, diaAncla);
   let actual = fecha;
-  let guard = 0;
-  while (diasHasta(actual, hoyISO) < 0 && guard < 1000) {
-    actual = proximaFecha(actual, repetir);
-    guard += 1;
+  let n = 0;
+  while (diasHasta(actual, hoyISO) < 0 && n < 1000) {
+    n += 1;
+    actual = sumarPeriodos(fecha, repetir, n, ancla);
   }
   return actual;
 }
@@ -89,7 +116,7 @@ Deno.serve(async () => {
 
   const { data: recordatorios, error: errRec } = await supabase
     .from("recordatorios")
-    .select("id, titulo, fecha, repetir, dias_aviso, activo, eliminado, ultimo_push_fecha")
+    .select("id, titulo, fecha, repetir, dias_aviso, activo, eliminado, ultimo_push_fecha, dia_ancla")
     .eq("activo", true)
     .or("eliminado.is.null,eliminado.eq.false")
     .returns<Recordatorio[]>();
@@ -101,7 +128,10 @@ Deno.serve(async () => {
   const paraAvisar: { id: number; titulo: string; fechaVigente: string }[] = [];
 
   for (const r of recordatorios ?? []) {
-    const fechaVigente = avanzarSiVencida(r.fecha, r.repetir, hoyISO);
+    const ancla = diaAnclaVigente(r.fecha, r.dia_ancla);
+    const fechaVigente = avanzarSiVencida(r.fecha, r.repetir, hoyISO, r.dia_ancla);
+    // Fecha recortada (un 31 en un mes corto): recordar el día original.
+    const recortada = r.repetir !== "ninguna" && ancla > partesDe(fechaVigente).d;
     const dias = diasHasta(fechaVigente, hoyISO);
     const corresponde = dias >= 0 && dias <= r.dias_aviso;
     const yaAvisado = r.ultimo_push_fecha === fechaVigente;
@@ -111,6 +141,7 @@ Deno.serve(async () => {
         .from("recordatorios")
         .update({
           fecha: fechaVigente,
+          ...(recortada && r.dia_ancla !== ancla ? { dia_ancla: ancla } : {}),
           ultimo_push_fecha: corresponde ? fechaVigente : r.ultimo_push_fecha,
           last_updated: new Date().toISOString(),
         })

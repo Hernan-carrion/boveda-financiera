@@ -1,6 +1,6 @@
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { avanzarSiVencida, diasHasta, hoyISO, proximaFecha } from "./recordatorios.ts";
+import { avanzarSiVencida, diaAnclaVigente, diasHasta, hoyISO, proximaFecha } from "./recordatorios.ts";
 
 const ref = new Date(2026, 11, 15, 14, 30); // 15/12/2026
 
@@ -59,14 +59,40 @@ describe("avanzarSiVencida", () => {
     assert.equal(typeof avanzarSiVencida("1000-01-01", "mensual", ref), "string");
   });
 
-  // El 31 se corre al 28 en febrero y ya no vuelve: cada mes se calcula sobre
-  // la fecha anterior, no sobre el día original. Se deja como pendiente conocido
-  // (ver el reporte del PR) en vez de ocultarlo.
-  test(
-    "un recordatorio mensual del 31 vuelve al 31 en los meses que lo tienen",
-    { todo: "proximaFecha deriva el día a 28 tras febrero" },
-    () => {
-      assert.equal(avanzarSiVencida("2026-01-31", "mensual", new Date(2026, 4, 20)), "2026-05-31");
-    },
-  );
+  test("un recordatorio mensual del 31 vuelve al 31 en los meses que lo tienen", () => {
+    assert.equal(avanzarSiVencida("2026-01-31", "mensual", new Date(2026, 4, 20)), "2026-05-31");
+  });
+  test("y en los de 30 días cae el 30", () => {
+    assert.equal(avanzarSiVencida("2026-01-31", "mensual", new Date(2026, 3, 20)), "2026-04-30");
+  });
+  test("un 29/2 anual vuelve al 29/2 en el próximo año bisiesto", () => {
+    assert.equal(avanzarSiVencida("2028-02-29", "anual", new Date(2029, 5, 1)), "2030-02-28");
+    assert.equal(avanzarSiVencida("2028-02-29", "anual", new Date(2031, 5, 1)), "2032-02-29");
+  });
+});
+
+describe("día ancla (el día original cuando la fecha quedó recortada)", () => {
+  test("diaAnclaVigente usa el ancla sólo si la fecha es justo ese día recortado", () => {
+    assert.equal(diaAnclaVigente("2026-02-28", 31), 31); // 28 = min(31, 28): consistente
+    assert.equal(diaAnclaVigente("2026-04-30", 31), 31);
+    assert.equal(diaAnclaVigente("2026-05-31", 31), 31);
+  });
+  test("si la fecha no coincide (se editó a mano) se ignora el ancla y manda el día de la fecha", () => {
+    assert.equal(diaAnclaVigente("2026-02-15", 31), 15);
+    assert.equal(diaAnclaVigente("2026-03-28", 31), 28); // el 28 de marzo no es un 31 recortado
+  });
+  test("sin ancla (undefined o null) manda el día de la fecha", () => {
+    assert.equal(diaAnclaVigente("2026-02-10", undefined), 10);
+    assert.equal(diaAnclaVigente("2026-02-10", null), 10);
+  });
+  test("proximaFecha con ancla vuelve al 31 aunque la fecha guardada sea el 28 de febrero", () => {
+    assert.equal(proximaFecha("2026-02-28", "mensual", 31), "2026-03-31");
+    assert.equal(proximaFecha("2026-03-31", "mensual", 31), "2026-04-30");
+  });
+  test("avanzarSiVencida con ancla, partiendo de una fecha ya recortada", () => {
+    assert.equal(avanzarSiVencida("2026-02-28", "mensual", new Date(2026, 4, 20), 31), "2026-05-31");
+  });
+  test("sin ancla una fecha ya recortada sigue en su día (comportamiento anterior)", () => {
+    assert.equal(avanzarSiVencida("2026-02-28", "mensual", new Date(2026, 4, 20)), "2026-05-28");
+  });
 });

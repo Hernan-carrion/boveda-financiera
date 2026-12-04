@@ -22,7 +22,7 @@ import { formatMoneda, periodoActual } from "./utils";
 import { montoRestante } from "./prestamos";
 import { calcularCuotas } from "./cuotas";
 import { getTarifasTurno } from "./config";
-import { avanzarSiVencida, diasHasta } from "./recordatorios";
+import { avanzarSiVencida, diaAnclaVigente, diaDeFecha, diasHasta } from "./recordatorios";
 import { diasEnMes } from "./previsiones";
 
 /**
@@ -580,9 +580,19 @@ export async function crearRecordatorio(params: {
 }
 
 export async function actualizarRecordatorio(id: number, cambios: CambiosRecordatorio) {
-  await bovedaDB.recordatorios.update(id, {
-    ...cambios,
-    last_updated: new Date().toISOString(),
+  await bovedaDB.transaction("rw", bovedaDB.recordatorios, async () => {
+    const actual = await bovedaDB.recordatorios.get(id);
+    // Cambiar la fecha o la repetición invalida el día original recordado;
+    // reenviar los mismos valores no.
+    const descartaAncla =
+      !!actual &&
+      ((cambios.fecha !== undefined && cambios.fecha !== actual.fecha) ||
+        (cambios.repetir !== undefined && cambios.repetir !== actual.repetir));
+    await bovedaDB.recordatorios.update(id, {
+      ...cambios,
+      ...(descartaAncla ? { dia_ancla: null } : {}),
+      last_updated: new Date().toISOString(),
+    });
   });
 }
 
@@ -629,7 +639,11 @@ export async function avisarRecordatoriosProximos(
         const actual = await bovedaDB.recordatorios.get(r.id!);
         if (!actual || actual.eliminado || !actual.activo) return null;
 
-        const fechaVigente = avanzarSiVencida(actual.fecha, actual.repetir, hoy);
+        const ancla = diaAnclaVigente(actual.fecha, actual.dia_ancla);
+        const fechaVigente = avanzarSiVencida(actual.fecha, actual.repetir, hoy, actual.dia_ancla);
+        // Si la fecha quedó recortada (un 31 en un mes corto) hay que recordar
+        // el día original para que vuelva a caer el 31 cuando el mes lo tenga.
+        const recortada = actual.repetir !== "ninguna" && ancla > diaDeFecha(fechaVigente);
         const dias = diasHasta(fechaVigente, hoy);
         const yaAvisado = actual.ultimo_aviso_fecha === fechaVigente;
         const corresponde = dias >= 0 && dias <= actual.dias_aviso;
@@ -641,6 +655,7 @@ export async function avisarRecordatoriosProximos(
         await bovedaDB.recordatorios.update(actual.id!, {
           fecha: fechaVigente,
           ultimo_aviso_fecha: corresponde ? fechaVigente : actual.ultimo_aviso_fecha,
+          ...(recortada && actual.dia_ancla !== ancla ? { dia_ancla: ancla } : {}),
           last_updated: new Date().toISOString(),
         });
 

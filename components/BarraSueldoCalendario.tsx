@@ -4,6 +4,7 @@ import { Banknote } from "lucide-react";
 import type { ResumenSueldos } from "@/lib/previsiones";
 import { cn, formatMonedaCompact } from "@/lib/utils";
 import { inputCls } from "@/components/ui";
+import Interruptor from "@/components/Interruptor";
 
 /**
  * Barra sobre el calendario para marcar a mano los días de cobro de sueldo.
@@ -16,6 +17,8 @@ export default function BarraSueldoCalendario({
   monto,
   onMonto,
   montoConfigurado,
+  domingos,
+  onDomingos,
   resumen,
   saldoEstimado,
   etiquetaMes,
@@ -25,8 +28,11 @@ export default function BarraSueldoCalendario({
   /** Texto del campo; vacío = usar el monto configurado. */
   monto: string;
   onMonto: (valor: string) => void;
-  /** Sueldo guardado en Configuración (0 si no hay). */
+  /** Monto por defecto de cada cobro: lo que se cobra por día (0 si no hay). */
   montoConfigurado: number;
+  /** Si los domingos también suman sueldo automático. */
+  domingos: boolean;
+  onDomingos: (incluir: boolean) => void;
   resumen?: ResumenSueldos;
   /** Saldo en pesos a fin del mes que se ve, con todo lo previsto (undefined en meses pasados). */
   saldoEstimado?: number;
@@ -37,7 +43,7 @@ export default function BarraSueldoCalendario({
   return (
     <div
       className={cn(
-        "mb-3 flex flex-col gap-3 rounded-xl border p-3 transition-colors sm:flex-row sm:items-center",
+        "mb-3 flex flex-col gap-3 rounded-xl border p-3 transition-colors sm:flex-row sm:flex-wrap sm:items-center",
         activo ? "border-emerald-400/50 bg-emerald-500/10" : "border-line bg-surface",
       )}
     >
@@ -72,38 +78,56 @@ export default function BarraSueldoCalendario({
               aria-label="Monto de cada cobro de sueldo"
             />
           </label>
-          <p className="text-xs text-subtle">Tocá los días que cobrás. Tocá de nuevo para quitarlo.</p>
+          <p className="text-xs text-subtle">
+            Tocá un día para fijar su monto (por ejemplo, medio turno). Tocá de nuevo para volver al automático.
+          </p>
         </div>
       ) : (
         <p className="text-xs text-subtle">
-          Marcá los días de cobro y mirá cómo cambia tu saldo estimado.
+          Cada día suma tu sueldo solo. Elegí un día para apagarlo (feriado, día libre) o ajustar su monto.
         </p>
       )}
 
       {/* Reserva siempre dos líneas: si crece al marcar el primer día, la grilla se corre bajo el dedo. */}
       <div className="min-h-9 text-xs text-muted sm:ml-auto sm:min-h-0 sm:text-right" role="status">
-        {resumen && resumen.cantidad > 0 ? (
-          <>
-            <p>
+        <p>
+          {resumen && resumen.cantidad > 0 ? (
+            <>
               <span className="font-medium text-emerald-300">
-                {resumen.cantidad} {resumen.cantidad === 1 ? "cobro" : "cobros"}
+                {resumen.cantidad} {resumen.cantidad === 1 ? "día ajustado" : "días ajustados"}
               </span>{" "}
               en {etiquetaMes} ·{" "}
               <span className="tabular-nums">{formatMonedaCompact(resumen.total, "ARS")}</span>
-            </p>
-            {saldoEstimado != null && (
-              <p>
-                Saldo estimado a fin de mes:{" "}
-                <span className="font-medium tabular-nums text-zinc-100">
-                  {formatMonedaCompact(saldoEstimado, "ARS")}
-                </span>
-              </p>
-            )}
-          </>
-        ) : (
-          <p>Todavía no marcaste cobros en {etiquetaMes}.</p>
+            </>
+          ) : montoConfigurado > 0 ? (
+            <>
+              Sueldo automático:{" "}
+              <span className="font-medium text-emerald-300 tabular-nums">
+                {formatMonedaCompact(montoConfigurado, "ARS")}
+              </span>{" "}
+              por día, {domingos ? "todos los días" : "lunes a sábado"}
+            </>
+          ) : (
+            <>Sin sueldo por día configurado.</>
+          )}
+        </p>
+        {saldoEstimado != null && (
+          <p>
+            Saldo estimado a fin de mes:{" "}
+            <span className="font-medium tabular-nums text-zinc-100">
+              {formatMonedaCompact(saldoEstimado, "ARS")}
+            </span>
+          </p>
         )}
       </div>
+
+      <Interruptor
+        activo={domingos}
+        onCambiar={onDomingos}
+        titulo="Cobro los domingos"
+        detalle="Apagalo si no trabajás los domingos."
+        className="sm:basis-full"
+      />
     </div>
   );
 }

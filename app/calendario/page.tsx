@@ -6,13 +6,14 @@ import { format } from "date-fns";
 import { es } from "date-fns/locale";
 import { Banknote } from "lucide-react";
 import { toast } from "sonner";
-import { getMontoSueldo } from "@/lib/config";
 import { bovedaDB, type Moneda, type Prevision } from "@/lib/db";
 import { formatMonthLabel, monthKey } from "@/lib/historical";
 import { mesVecino } from "@/lib/sueldo";
+import { alternarDiaSinSueldo, getSueldoDiarioConfig, setSueldoDomingos } from "@/lib/sueldoDiario";
 import {
   agruparPorDia,
   compararMes,
+  diaConSueldoAutomatico,
   esOcurrenciaSueldo,
   fechaIso,
   ocurrenciasDelMes,
@@ -35,6 +36,7 @@ import BarraSueldoCalendario from "@/components/BarraSueldoCalendario";
 import CalendarioMes from "@/components/CalendarioMes";
 import EditarPrevisionModal from "@/components/EditarPrevisionModal";
 import FilaOcurrencia from "@/components/FilaOcurrencia";
+import Interruptor from "@/components/Interruptor";
 import PrevisionForm from "@/components/PrevisionForm";
 import { PrevistoVsReal, SaldoEstimado } from "@/components/ProyeccionCalendario";
 
@@ -57,7 +59,10 @@ export default function CalendarioPage() {
   const [editando, setEditando] = useState<Prevision | null>(null);
   const [modoSueldo, setModoSueldo] = useState(false);
   const [montoSueldo, setMontoSueldo] = useState("");
-  const montoConfigurado = useLiveQuery(() => getMontoSueldo(), []);
+  // Sueldo diario automático: monto por día, domingos y días sin sueldo. El monto
+  // también es el valor por defecto al marcar un cobro a mano.
+  const sueldoDiario = useLiveQuery(() => getSueldoDiarioConfig(), []);
+  const montoPorDia = sueldoDiario?.monto ?? 0;
 
   const previsiones = useLiveQuery(() => bovedaDB.previsiones.toArray(), []);
   const suscripciones = useLiveQuery(() => bovedaDB.suscripciones.toArray(), []);
@@ -75,8 +80,9 @@ export default function CalendarioPage() {
       suscripciones: suscripciones ?? [],
       tarjetas: tarjetas ?? [],
       deudas: deudas ?? [],
+      sueldoDiario,
     }),
-    [previsiones, suscripciones, tarjetas, deudas],
+    [previsiones, suscripciones, tarjetas, deudas, sueldoDiario],
   );
 
   const ocurrencias = useMemo(() => ocurrenciasDelMes(datos, mes), [datos, mes]);
@@ -109,8 +115,30 @@ export default function CalendarioPage() {
   };
 
   // Monto con el que se marcan los cobros: el que se escribió en la barra o, si
-  // no, el sueldo configurado en Configuración.
-  const montoACobrar = montoSueldo !== "" ? Number(montoSueldo) : (montoConfigurado ?? 0);
+  // no, lo que se cobra por día.
+  const montoACobrar = montoSueldo !== "" ? Number(montoSueldo) : montoPorDia;
+
+  // Interruptor del sueldo automático del día elegido: sólo si ese día lo prevé (de hoy
+  // en adelante) y no hay un sueldo marcado a mano, que manda sobre el automático.
+  const diaPrevistoAuto =
+    !!sueldoDiario &&
+    sueldoDiario.monto > 0 &&
+    diaConSueldoAutomatico(seleccionado, sueldoDiario.domingos) &&
+    !delDia.some(esOcurrenciaSueldo);
+  const sueldoDelDiaActivo = !(sueldoDiario?.diasLibres ?? []).includes(seleccionado);
+
+  async function alternarSueldoDelDia(fecha: string) {
+    try {
+      const r = await alternarDiaSinSueldo(fecha);
+      toast.success(
+        r === "sin_sueldo"
+          ? `Sin sueldo el ${tituloDia(fecha)}`
+          : `Sueldo previsto otra vez el ${tituloDia(fecha)}`,
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "No se pudo cambiar el día.");
+    }
+  }
 
   async function tocarDia(fecha: string) {
     setElegido(fecha);
@@ -158,7 +186,13 @@ export default function CalendarioPage() {
           onAlternar={() => setModoSueldo((v) => !v)}
           monto={montoSueldo}
           onMonto={setMontoSueldo}
-          montoConfigurado={montoConfigurado ?? 0}
+          montoConfigurado={montoPorDia}
+          domingos={sueldoDiario?.domingos ?? true}
+          onDomingos={(incluir) => {
+            void setSueldoDomingos(incluir).then(() =>
+              toast.success(incluir ? "Los domingos suman sueldo" : "Los domingos ya no suman sueldo"),
+            );
+          }}
           resumen={resumenDeSueldos}
           saldoEstimado={proyeccion.ARS?.saldoEstimado}
           etiquetaMes={etiquetaMes}
@@ -219,6 +253,15 @@ export default function CalendarioPage() {
 
       <section>
         <SectionTitle>{`Para el ${tituloDia(seleccionado)}`}</SectionTitle>
+        {diaPrevistoAuto && (
+          <Interruptor
+            className="mb-3"
+            activo={sueldoDelDiaActivo}
+            onCambiar={() => void alternarSueldoDelDia(seleccionado)}
+            titulo={`Sueldo previsto este día: ${formatMonedaCompact(montoPorDia, "ARS")}`}
+            detalle="Apagalo si es feriado o no trabajás."
+          />
+        )}
         {cargando ? (
           <LoadingState rows={2} />
         ) : delDia.length === 0 ? (

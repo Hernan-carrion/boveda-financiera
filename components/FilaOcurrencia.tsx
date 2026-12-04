@@ -64,6 +64,7 @@ export default function FilaOcurrencia({
             <span className={color.texto}>{ETIQUETA_TIPO[o.tipo]}</span>
             {o.origen === "suscripcion" && <span>Suscripción{o.cumplida ? " · ya cobrada" : ""}</span>}
             {o.origen === "tarjeta" && <span>Tarjeta{o.cumplida ? " · pagado" : " · vence"}</span>}
+            {o.origen === "sueldo_diario" && <span>Sueldo diario · automático{o.cumplida ? " · ya pasó" : ""}</span>}
             {manual && o.repite && (
               <span className="inline-flex items-center gap-1">
                 <Repeat size={11} aria-hidden />

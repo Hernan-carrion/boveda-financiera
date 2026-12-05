@@ -40,4 +40,23 @@ test.describe("flujos críticos", () => {
     const lista = page.locator("section", { hasText: /^Todo / });
     await expect(lista.getByText("Alquiler")).toBeVisible();
   });
+
+  test("el PIN bloquea la app y sólo el correcto la abre", async ({ page }) => {
+    await page.goto("/configuracion");
+    await page.getByLabel("PIN nuevo").fill("4821");
+    await page.getByRole("button", { name: "Activar PIN" }).click();
+    await expect(page.getByText(/PIN guardado/)).toBeVisible();
+
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Huella bloqueada" })).toBeVisible();
+
+    await page.locator("#pin").fill("1111");
+    await page.getByRole("button", { name: "Desbloquear" }).click();
+    await expect(page.getByText("PIN incorrecto.")).toBeVisible();
+
+    await page.locator("#pin").fill("4821");
+    await page.getByRole("button", { name: "Desbloquear" }).click();
+    await expect(page.getByRole("heading", { name: "Huella bloqueada" })).toBeHidden();
+    await expect(page.getByText("Copias automáticas")).toBeVisible();
+  });
 });

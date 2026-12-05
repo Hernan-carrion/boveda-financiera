@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { Lock, History } from "lucide-react";
 import { hayPin, establecerPin, quitarPin, verificarPin, pinValido, PIN_MIN, PIN_MAX } from "@/lib/pinLock";
@@ -24,8 +24,16 @@ export default function SeguridadSection() {
   );
 }
 
+/** El PIN vive en localStorage: se lee con useSyncExternalStore para no desfasar la hidratación (el servidor no lo ve). */
+const oyentes = new Set<() => void>();
+const avisarCambioPin = () => oyentes.forEach((f) => f());
+function suscribirPin(f: () => void) {
+  oyentes.add(f);
+  return () => void oyentes.delete(f);
+}
+
 function PinSection() {
-  const [activo, setActivo] = useState(() => hayPin());
+  const activo = useSyncExternalStore(suscribirPin, hayPin, () => false);
   const [nuevo, setNuevo] = useState("");
   const [actual, setActual] = useState("");
   const [msg, setMsg] = useState<string | null>(null);
@@ -36,7 +44,7 @@ function PinSection() {
       // Cambiar o quitar un PIN existente exige saber el actual.
       if (activo && !(await verificarPin(actual))) throw new Error("El PIN actual no coincide.");
       await establecerPin(nuevo);
-      setActivo(true);
+      avisarCambioPin();
       setNuevo("");
       setActual("");
       setMsg("PIN guardado ✓ — se pide al abrir la app y al volver tras 1 minuto.");
@@ -51,7 +59,7 @@ function PinSection() {
       return;
     }
     quitarPin();
-    setActivo(false);
+    avisarCambioPin();
     setActual("");
     setMsg("PIN quitado.");
   }

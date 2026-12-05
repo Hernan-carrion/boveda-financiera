@@ -7,6 +7,7 @@ import {
   avisarRecordatoriosProximos,
   procesarSuscripcionesVencidas,
 } from "@/lib/actions";
+import { actualizarCotizacionAuto } from "@/lib/cotizacionAuto";
 import { startAutoSync, pullFromCloud, pushConCola } from "@/lib/syncService";
 import { supabaseEnabled } from "@/lib/supabase";
 import { formatMoneda } from "@/lib/utils";
@@ -52,6 +53,10 @@ export default function AppInit() {
         }
         if (cancelado) return;
       }
+
+      // La cotización del dólar se actualiza sola (como mucho cada 30 minutos). Si falla se
+      // queda con la última guardada; no bloquea nada, así que no se espera.
+      void actualizarCotizacionAuto().catch(() => undefined);
 
       try {
         const cobradas = await procesarSuscripcionesVencidas();

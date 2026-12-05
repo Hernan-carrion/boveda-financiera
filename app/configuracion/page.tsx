@@ -20,6 +20,13 @@ import { ajustarSaldoCuenta, ajustesDelMes } from "@/lib/arqueo";
 import { periodoActual } from "@/lib/utils";
 import { toast } from "sonner";
 import { exportarJSON, importarJSON } from "@/lib/backup";
+import {
+  actualizarCotizacionAuto,
+  getCotizacionActualizada,
+  getCotizacionAuto,
+  setCotizacionAuto,
+} from "@/lib/cotizacionAuto";
+import Interruptor from "@/components/Interruptor";
 import { pushToCloud, pullFromCloud } from "@/lib/syncService";
 import { supabaseEnabled } from "@/lib/supabase";
 import CuentaNube from "@/components/CuentaNube";
@@ -189,8 +196,13 @@ export default function ConfiguracionPage() {
 
 function CotizacionSection() {
   const actual = useLiveQuery(() => getCotizacionUSD(), []);
+  const auto = useLiveQuery(() => getCotizacionAuto(), []);
+  const ultima = useLiveQuery(() => getCotizacionActualizada(), []);
   const [valor, setValor] = useState("");
   const [msg, setMsg] = useState<string | null>(null);
+  const [actualizando, setActualizando] = useState(false);
+
+  const automatica = auto !== false && supabaseEnabled;
 
   async function guardar(e: React.FormEvent) {
     e.preventDefault();
@@ -203,14 +215,21 @@ function CotizacionSection() {
     }
   }
 
+  async function actualizarAhora() {
+    setActualizando(true);
+    const r = await actualizarCotizacionAuto({ forzar: true });
+    setActualizando(false);
+    setMsg(
+      r.estado === "actualizada"
+        ? `Actualizada desde dolarsanjuan.com: ${formatMoneda(r.venta ?? 0, "ARS")} ✓`
+        : (r.mensaje ?? "No se pudo actualizar; sigue la última cotización guardada."),
+    );
+  }
+
   return (
     <section>
-      <SectionTitle>Cotización del dólar (manual)</SectionTitle>
+      <SectionTitle>Cotización del dólar</SectionTitle>
       <Card className="flex flex-col gap-3">
-        <p className="text-sm text-zinc-400">
-          La app no consulta ninguna API. Cargá vos el valor de ARS por 1 USD que
-          quieras usar para consolidar patrimonio y metas de ahorro.
-        </p>
         <p className="text-sm text-zinc-300">
           Cotización actual:{" "}
           <span className="font-semibold tabular-nums text-zinc-50">
@@ -218,19 +237,44 @@ function CotizacionSection() {
           </span>{" "}
           / USD
         </p>
-        <form onSubmit={guardar} className="flex items-center gap-2">
-          <input
-            type="number"
-            step="0.01"
-            className={`${inputCls} w-48`}
-            placeholder={actual ? String(actual) : "1000"}
-            value={valor}
-            onChange={(e) => setValor(e.target.value)}
-          />
-          <button type="submit" className={btnCls}>
-            Guardar
+        <Interruptor
+          activo={auto !== false}
+          onCambiar={(v) => void setCotizacionAuto(v)}
+          titulo="Actualizar sola desde dolarsanjuan.com (venta)"
+          detalle={
+            !supabaseEnabled
+              ? "Necesita la nube configurada (Supabase) y la función cotizacion-dolar desplegada."
+              : ultima
+                ? `Última actualización: ${ultima.toLocaleString("es-AR", { dateStyle: "short", timeStyle: "short" })}.`
+                : "Todavía no se actualizó sola. Se actualiza al abrir la app."
+          }
+        />
+        {automatica && (
+          <button type="button" onClick={() => void actualizarAhora()} disabled={actualizando} className={`${btnGhostCls} self-start`}>
+            {actualizando ? "Consultando…" : "Actualizar ahora"}
           </button>
-        </form>
+        )}
+        {!automatica && (
+          <>
+            <p className="text-sm text-zinc-400">
+              Cargá vos el valor de ARS por 1 USD que quieras usar para consolidar patrimonio y metas de
+              ahorro.
+            </p>
+            <form onSubmit={guardar} className="flex items-center gap-2">
+              <input
+                type="number"
+                step="0.01"
+                className={`${inputCls} w-48`}
+                placeholder={actual ? String(actual) : "1000"}
+                value={valor}
+                onChange={(e) => setValor(e.target.value)}
+              />
+              <button type="submit" className={btnCls}>
+                Guardar
+              </button>
+            </form>
+          </>
+        )}
         {msg && <p className="text-xs text-zinc-400">{msg}</p>}
       </Card>
     </section>

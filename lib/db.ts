@@ -352,6 +352,8 @@ export interface Prevision extends Sincronizable {
   nota?: string;
   /** Ya pasó / ya se hizo. Sólo tiene sentido si no se repite. */
   cumplida?: boolean;
+  /** Si se repite: los meses ("yyyy-MM") cuya ocurrencia ya se cumplió. */
+  cumplidas_meses?: string[];
   eliminado?: boolean;
 }
 

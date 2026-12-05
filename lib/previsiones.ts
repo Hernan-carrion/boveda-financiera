@@ -175,8 +175,9 @@ export function previsionesEnMes(
       nota: p.nota,
       origen: "manual",
       prevision: p,
-      // Una previsión que se repite no tiene "cumplida" por ocurrencia.
-      cumplida: p.repetir === "ninguna" && !!p.cumplida,
+      // Una previsión que se repite se cumple mes a mes (`cumplidas_meses`).
+      cumplida:
+        p.repetir === "ninguna" ? !!p.cumplida : !!p.cumplidas_meses?.includes(periodoDe(key)),
       repite: p.repetir !== "ninguna",
     });
   }
@@ -599,28 +600,34 @@ const diasEntre = (a: string, b: string): number => {
 };
 
 /**
- * La previsión (de una sola vez, todavía sin cumplir) que corresponde a un
- * movimiento recién registrado: mismo tipo (gasto↔egreso, ingreso↔ingreso),
+ * La ocurrencia de una previsión manual (todavía sin cumplir) que corresponde a
+ * un movimiento recién registrado: mismo tipo (gasto↔egreso, ingreso↔ingreso),
  * misma moneda, el MISMO monto y una fecha a no más de
  * `VENTANA_CONCILIACION_DIAS` días. Si hay varias, la más cercana en fecha.
- * Las que se repiten no se concilian: no tienen "cumplida" por mes.
+ * Las que se repiten también se concilian: se cumple la ocurrencia de ese mes.
  */
-export function previsionParaConciliar(
+export function ocurrenciaParaConciliar(
   previsiones: Prevision[],
   mov: { tipo: "gasto" | "ingreso"; moneda: Moneda; monto: number; fecha: string },
-): Prevision | undefined {
-  let mejor: { p: Prevision; dist: number } | undefined;
-  for (const p of previsiones) {
-    if (p.eliminado || p.cumplida || p.repetir !== "ninguna") continue;
-    if (p.tipo !== mov.tipo || p.moneda !== mov.moneda) continue;
-    if (Math.abs(p.monto - mov.monto) >= 0.005) continue;
-    const dist = diasEntre(p.fecha, mov.fecha);
-    if (dist > VENTANA_CONCILIACION_DIAS) continue;
-    if (!mejor || dist < mejor.dist || (dist === mejor.dist && (p.id ?? 0) < (mejor.p.id ?? 0))) {
-      mejor = { p, dist };
+): Ocurrencia | undefined {
+  const partes = partesFecha(mov.fecha);
+  if (!partes) return undefined;
+  const centro: MonthKey = { year: partes.y, month: partes.m0 };
+
+  let mejor: { o: Ocurrencia; dist: number } | undefined;
+  for (const delta of [-1, 0, 1]) {
+    for (const o of previsionesEnMes(previsiones, sumarMeses(centro, delta))) {
+      if (o.cumplida || o.tipo !== mov.tipo || o.moneda !== mov.moneda) continue;
+      if (Math.abs(o.monto - mov.monto) >= 0.005) continue;
+      const dist = diasEntre(o.fecha, mov.fecha);
+      if (dist > VENTANA_CONCILIACION_DIAS) continue;
+      const id = o.prevision?.id ?? 0;
+      if (!mejor || dist < mejor.dist || (dist === mejor.dist && id < (mejor.o.prevision?.id ?? 0))) {
+        mejor = { o, dist };
+      }
     }
   }
-  return mejor?.p;
+  return mejor?.o;
 }
 
 /** Saldo de un día del calendario: `real` si el día ya cerró, estimado si es hoy o futuro. */

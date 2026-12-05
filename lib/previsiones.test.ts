@@ -14,7 +14,7 @@ import {
   realDelMes,
   sueldoCobradoPorDia,
   sueldoDeHoy,
-  previsionParaConciliar,
+  ocurrenciaParaConciliar,
   saldoPorDia,
   saldoRealPorDia,
   saldosDelCalendario,
@@ -125,7 +125,11 @@ describe("previsionesEnMes", () => {
     const repite = previsionesEnMes([prev({ cumplida: true, repetir: "mensual" })], dic)[0];
     const nota = previsionesEnMes([prev({ tipo: "nota", monto: 999 })], dic)[0];
     assert.equal(unica.cumplida, true);
-    assert.equal(repite.cumplida, false);
+    assert.equal(repite.cumplida, false, "sin meses cumplidos, la repetida no está cumplida");
+    const repiteCumplida = previsionesEnMes([prev({ repetir: "mensual", cumplidas_meses: ["2026-12"] })], dic)[0];
+    assert.equal(repiteCumplida.cumplida, true);
+    const otroMes = previsionesEnMes([prev({ repetir: "mensual", cumplidas_meses: ["2026-12"] })], { year: 2027, month: 0 })[0];
+    assert.equal(otroMes.cumplida, false, "cada mes se cumple por separado");
     assert.equal(nota.monto, 0);
   });
 
@@ -901,39 +905,53 @@ describe("saldosDelCalendario (real hasta ayer, estimado desde hoy)", () => {
   });
 });
 
-describe("previsionParaConciliar (qué previsión cumple un movimiento)", () => {
+describe("ocurrenciaParaConciliar (qué previsión cumple un movimiento)", () => {
   const p = (extra: Partial<Prevision>): Prevision => prev({ id: 1, fecha: "2026-12-10", monto: 30000, ...extra });
   const mov = { tipo: "gasto" as const, moneda: "ARS" as const, monto: 30000, fecha: "2026-12-10" };
 
   test("encuentra la previsión de mismo tipo, moneda y monto", () => {
-    assert.equal(previsionParaConciliar([p({ id: 7 })], mov)?.id, 7);
+    assert.equal(ocurrenciaParaConciliar([p({ id: 7 })], mov)?.prevision?.id, 7);
   });
   test("exige el mismo monto, tipo y moneda", () => {
-    assert.equal(previsionParaConciliar([p({ monto: 30001 })], mov), undefined);
-    assert.equal(previsionParaConciliar([p({ tipo: "ingreso" })], mov), undefined);
-    assert.equal(previsionParaConciliar([p({ moneda: "USD" })], mov), undefined);
-    assert.equal(previsionParaConciliar([p({ tipo: "ahorro" })], mov), undefined);
+    assert.equal(ocurrenciaParaConciliar([p({ monto: 30001 })], mov), undefined);
+    assert.equal(ocurrenciaParaConciliar([p({ tipo: "ingreso" })], mov), undefined);
+    assert.equal(ocurrenciaParaConciliar([p({ moneda: "USD" })], mov), undefined);
+    assert.equal(ocurrenciaParaConciliar([p({ tipo: "ahorro" })], mov), undefined);
   });
-  test("ignora las cumplidas, las borradas y las que se repiten", () => {
-    assert.equal(previsionParaConciliar([p({ cumplida: true })], mov), undefined);
-    assert.equal(previsionParaConciliar([p({ eliminado: true })], mov), undefined);
-    assert.equal(previsionParaConciliar([p({ repetir: "mensual" })], mov), undefined);
+  test("ignora las cumplidas y las borradas", () => {
+    assert.equal(ocurrenciaParaConciliar([p({ cumplida: true })], mov), undefined);
+    assert.equal(ocurrenciaParaConciliar([p({ eliminado: true })], mov), undefined);
+  });
+  test("una mensual concilia la ocurrencia de ese mes, no la fecha original", () => {
+    const o = ocurrenciaParaConciliar([p({ fecha: "2026-03-10", repetir: "mensual" })], mov);
+    assert.equal(o?.fecha, "2026-12-10");
+    assert.equal(o?.prevision?.id, 1);
+  });
+  test("una mensual ya cumplida ese mes no se concilia, pero sí la de otro mes cercano", () => {
+    const cumplida = p({ fecha: "2026-03-10", repetir: "mensual", cumplidas_meses: ["2026-12"] });
+    assert.equal(ocurrenciaParaConciliar([cumplida], mov), undefined);
+    assert.equal(ocurrenciaParaConciliar([cumplida], { ...mov, fecha: "2026-12-31" })?.fecha, "2027-01-10");
+  });
+  test("una anual sólo se concilia en su mes", () => {
+    const anual = p({ fecha: "2025-12-10", repetir: "anual" });
+    assert.equal(ocurrenciaParaConciliar([anual], mov)?.fecha, "2026-12-10");
+    assert.equal(ocurrenciaParaConciliar([anual], { ...mov, fecha: "2026-06-10" }), undefined);
   });
   test("acepta hasta 10 días de diferencia, antes o después, y no más", () => {
-    assert.equal(previsionParaConciliar([p({ fecha: "2026-12-20" })], mov)?.id, 1);
-    assert.equal(previsionParaConciliar([p({ fecha: "2026-11-30" })], mov)?.id, 1);
-    assert.equal(previsionParaConciliar([p({ fecha: "2026-12-21" })], mov), undefined);
-    assert.equal(previsionParaConciliar([p({ fecha: "2026-11-29" })], mov), undefined);
+    assert.equal(ocurrenciaParaConciliar([p({ fecha: "2026-12-20" })], mov)?.prevision?.id, 1);
+    assert.equal(ocurrenciaParaConciliar([p({ fecha: "2026-11-30" })], mov)?.prevision?.id, 1);
+    assert.equal(ocurrenciaParaConciliar([p({ fecha: "2026-12-21" })], mov), undefined);
+    assert.equal(ocurrenciaParaConciliar([p({ fecha: "2026-11-29" })], mov), undefined);
   });
   test("con varias elige la más cercana en fecha y, si empatan, la de menor id", () => {
     const lejos = p({ id: 1, fecha: "2026-12-18" });
     const cerca = p({ id: 2, fecha: "2026-12-11" });
-    assert.equal(previsionParaConciliar([lejos, cerca], mov)?.id, 2);
-    assert.equal(previsionParaConciliar([p({ id: 9 }), p({ id: 4 })], mov)?.id, 4);
+    assert.equal(ocurrenciaParaConciliar([lejos, cerca], mov)?.prevision?.id, 2);
+    assert.equal(ocurrenciaParaConciliar([p({ id: 9 }), p({ id: 4 })], mov)?.prevision?.id, 4);
   });
   test("cruza el cambio de año sin romperse", () => {
     const m = { ...mov, fecha: "2027-01-02" };
-    assert.equal(previsionParaConciliar([p({ fecha: "2026-12-28" })], m)?.id, 1);
+    assert.equal(ocurrenciaParaConciliar([p({ fecha: "2026-12-28" })], m)?.prevision?.id, 1);
   });
 });
 

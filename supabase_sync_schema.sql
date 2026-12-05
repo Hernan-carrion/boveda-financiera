@@ -251,6 +251,9 @@ create table if not exists public.previsiones (
   last_updated text
 );
 
+-- Meses ("yyyy-MM") cuya ocurrencia ya se cumplió, para las previsiones que se repiten.
+alter table public.previsiones add column if not exists cumplidas_meses jsonb;
+
 -- ----- Notificaciones push de recordatorios -----
 -- A diferencia de las demás tablas, esta NO se sincroniza con Dexie/local: es
 -- pura infraestructura server-side. Guarda la suscripción Web Push (endpoint

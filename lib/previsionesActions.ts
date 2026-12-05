@@ -1,5 +1,5 @@
 import { bovedaDB, type Moneda, type RepeticionPrevision, type TipoPrevision } from "./db";
-import { TITULO_SUELDO, fechaIso, previsionParaConciliar } from "./previsiones";
+import { TITULO_SUELDO, fechaIso, ocurrenciaParaConciliar } from "./previsiones";
 
 /**
  * Acciones del calendario de previsiones. Una previsión es sólo una nota con
@@ -54,8 +54,26 @@ export async function actualizarPrevision(id: number, datos: DatosPrevision): Pr
   });
 }
 
-export async function marcarPrevisionCumplida(id: number, cumplida: boolean): Promise<void> {
-  await bovedaDB.previsiones.update(id, { cumplida });
+/**
+ * Marca o desmarca una previsión como cumplida. Si se repite, se cumple una
+ * ocurrencia por vez: `periodo` ("yyyy-MM") es el mes de la que se toca (por
+ * defecto el actual).
+ */
+export async function marcarPrevisionCumplida(
+  id: number,
+  cumplida: boolean,
+  periodo: string = fechaIso(new Date().getFullYear(), new Date().getMonth(), 1).slice(0, 7),
+): Promise<void> {
+  await bovedaDB.transaction("rw", bovedaDB.previsiones, async () => {
+    const p = await bovedaDB.previsiones.get(id);
+    if (!p) return;
+    if (p.repetir === "ninguna") {
+      await bovedaDB.previsiones.update(id, { cumplida });
+      return;
+    }
+    const meses = (p.cumplidas_meses ?? []).filter((m) => m !== periodo);
+    await bovedaDB.previsiones.update(id, { cumplidas_meses: cumplida ? [...meses, periodo].sort() : meses });
+  });
 }
 
 export async function borrarPrevision(id: number): Promise<void> {
@@ -178,7 +196,7 @@ export async function registrarPrevisionComoMovimiento(
  * registrado (mismo tipo, moneda y monto, fecha cercana), para que el saldo
  * estimado no la reste otra vez: ya está en la cuenta. Hay que llamarla dentro
  * de la misma transacción de Dexie que registra el movimiento, con
- * `bovedaDB.previsiones` entre las tablas. Devuelve la previsión tildada.
+ * `bovedaDB.previsiones` entre las tablas. Devuelve el id de la previsión tildada (si es repetida, sólo cumple la ocurrencia de ese mes).
  */
 export async function conciliarPrevision(mov: {
   tipo: "egreso" | "ingreso";
@@ -186,13 +204,15 @@ export async function conciliarPrevision(mov: {
   monto: number;
 }): Promise<number | null> {
   const ahora = new Date();
-  const p = previsionParaConciliar(await bovedaDB.previsiones.toArray(), {
+  const o = ocurrenciaParaConciliar(await bovedaDB.previsiones.toArray(), {
     tipo: mov.tipo === "egreso" ? "gasto" : "ingreso",
     moneda: mov.moneda,
     monto: mov.monto,
     fecha: fechaIso(ahora.getFullYear(), ahora.getMonth(), ahora.getDate()),
   });
-  if (p?.id == null) return null;
-  await bovedaDB.previsiones.update(p.id, { cumplida: true });
-  return p.id;
+  const id = o?.prevision?.id;
+  if (o == null || id == null) return null;
+  // Se llama dentro de la transacción del movimiento: `marcarPrevisionCumplida` abre una anidada, que Dexie admite.
+  await marcarPrevisionCumplida(id, true, o.fecha.slice(0, 7));
+  return id;
 }

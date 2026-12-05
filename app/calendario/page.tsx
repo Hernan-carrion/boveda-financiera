@@ -121,7 +121,7 @@ export default function CalendarioPage() {
     if (o.prevision) setEditando(o.prevision);
   };
   const cumplir = (o: Ocurrencia, cumplida: boolean) => {
-    if (o.prevision?.id != null) void marcarPrevisionCumplida(o.prevision.id, cumplida);
+    if (o.prevision?.id != null) void marcarPrevisionCumplida(o.prevision.id, cumplida, o.fecha.slice(0, 7));
   };
 
   // Monto con el que se marcan los cobros: el que se escribió en la barra o, si

@@ -1,0 +1,39 @@
+import { expect, test } from "@playwright/test";
+
+test.describe("flujos críticos", () => {
+  test("registrar un gasto escrito en lenguaje natural", async ({ page }) => {
+    await page.goto("/");
+    await page.getByPlaceholder(/5000 nafta ypf con mp/).fill("5000 nafta ypf con mp");
+    await page.getByRole("button", { name: "Analizar" }).click();
+
+    // El motor entiende monto, cuenta y categoría antes de guardar.
+    await expect(page.getByText("Mercado Pago").first()).toBeVisible();
+    await expect(page.getByText("Vehículo").first()).toBeVisible();
+    await page.getByRole("button", { name: /Confirmar y guardar/ }).click();
+
+    await page.goto("/movimientos");
+    await expect(page.getByText("5000 nafta ypf con mp")).toBeVisible();
+  });
+
+  test("cobrar el sueldo lo acredita y queda en los movimientos", async ({ page }) => {
+    await page.goto("/");
+    await page.getByPlaceholder("Monto").fill("300000");
+    await page.getByRole("button", { name: "Cobrar", exact: true }).click();
+    await expect(page.getByText(/Sueldo acreditado a Mercado Pago/)).toBeVisible();
+
+    await page.goto("/movimientos");
+    await expect(page.getByText("Cobro de sueldo")).toBeVisible();
+  });
+
+  test("anotar una previsión en el calendario la lista en el mes", async ({ page }) => {
+    await page.goto("/calendario");
+    await expect(page.getByRole("heading", { name: "Calendario" }).first()).toBeVisible();
+
+    await page.getByLabel("Qué esperás").fill("Alquiler");
+    await page.getByLabel("Monto previsto").fill("80000");
+    await page.getByRole("button", { name: "Agregar", exact: true }).click();
+
+    const lista = page.locator("section", { hasText: /^Todo / });
+    await expect(lista.getByText("Alquiler")).toBeVisible();
+  });
+});

@@ -31,10 +31,13 @@ import { supabaseEnabled } from "@/lib/supabase";
 import CuentaNube from "@/components/CuentaNube";
 import SeguridadSection from "@/components/SeguridadSection";
 import Interruptor from "@/components/Interruptor";
+import { CLAVE_PUSH_ALERTA_SALDO, CLAVE_PUSH_CIERRE_DIA } from "@/lib/clavesConfig";
 import { getSueldoDiarioConfig, setArrastreSueldo } from "@/lib/sueldoDiario";
 import ImportarExtracto from "@/components/ImportarExtracto";
 import { activarPush, desactivarPush, estadoPush, pushSupported, type EstadoPush } from "@/lib/push";
 import {
+  getConfig,
+  setConfig,
   getCotizacionUSD,
   setCotizacionUSD,
   getMontoSueldo,
@@ -627,9 +630,34 @@ function PushNotificacionesSection() {
             </button>
           )}
         </div>
+        <AvisosPush />
         {msg && <p className="text-xs text-zinc-400">{msg}</p>}
       </Card>
     </section>
+  );
+}
+
+/** Qué avisos manda el servidor (se guardan en `configuracion`, que se sincroniza; por defecto prendidos). */
+function AvisosPush() {
+  const alerta = useLiveQuery(async () => (await getConfig(CLAVE_PUSH_ALERTA_SALDO)) !== "0", []);
+  const cierre = useLiveQuery(async () => (await getConfig(CLAVE_PUSH_CIERRE_DIA)) !== "0", []);
+  return (
+    <div className="flex flex-col gap-2">
+      <Interruptor
+        activo={alerta ?? true}
+        disabled={alerta === undefined}
+        titulo="Aviso de saldo en riesgo (8:00)"
+        detalle="Si el saldo estimado del mes llega a negativo, te avisa cuándo y cuánto podés gastar por día."
+        onCambiar={(v) => setConfig(CLAVE_PUSH_ALERTA_SALDO, v ? "1" : "0")}
+      />
+      <Interruptor
+        activo={cierre ?? true}
+        disabled={cierre === undefined}
+        titulo="Cierre del día (21:00)"
+        detalle="Lo que gastaste hoy y lo previsto que quedó sin cumplir, para dejar el saldo real al día."
+        onCambiar={(v) => setConfig(CLAVE_PUSH_CIERRE_DIA, v ? "1" : "0")}
+      />
+    </div>
   );
 }
 

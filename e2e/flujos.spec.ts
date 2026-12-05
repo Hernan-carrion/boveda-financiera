@@ -31,7 +31,11 @@ test.describe("flujos críticos", () => {
 
     await page.getByLabel("Qué esperás").fill("Alquiler");
     await page.getByLabel("Monto previsto").fill("80000");
-    await page.getByRole("button", { name: "Agregar", exact: true }).click();
+    // Acotado al formulario: el calendario tiene otros botones "Agregar" (sugeridas, etc.).
+    await page
+      .locator("section", { hasText: "Agregar una previsión" })
+      .getByRole("button", { name: "Agregar", exact: true })
+      .click();
 
     const lista = page.locator("section", { hasText: /^Todo / });
     await expect(lista.getByText("Alquiler")).toBeVisible();

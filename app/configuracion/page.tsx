@@ -31,6 +31,7 @@ import { pushToCloud, pullFromCloud } from "@/lib/syncService";
 import { supabaseEnabled } from "@/lib/supabase";
 import CuentaNube from "@/components/CuentaNube";
 import SeguridadSection from "@/components/SeguridadSection";
+import ImportarExtracto from "@/components/ImportarExtracto";
 import { activarPush, desactivarPush, estadoPush, pushSupported, type EstadoPush } from "@/lib/push";
 import {
   getCotizacionUSD,
@@ -158,6 +159,7 @@ export default function ConfiguracionPage() {
       </section>
 
       <SeguridadSection />
+      <ImportarExtracto />
 
       <CloudSyncSection />
 

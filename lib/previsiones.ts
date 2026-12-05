@@ -69,6 +69,13 @@ export interface ConfigSueldoDiario {
   feriados: string[];
   /** Feriados en los que sí se trabaja (suman sueldo). */
   feriadosTrabajados: string[];
+  /** Lo que vale un turno (medio día): el día se cobra en dos. */
+  montoTurno?: number;
+  /**
+   * Si está, se lleva la cuenta corriente del sueldo desde ese día ("yyyy-MM-dd"):
+   * lo cobrado de más hace descontar al día siguiente y lo cobrado de menos se suma.
+   */
+  arrastreDesde?: string;
 }
 
 export interface Ocurrencia {
@@ -318,6 +325,70 @@ export function diaConSueldoAutomatico(
   return fecha >= fechaIso(hoy.getFullYear(), hoy.getMonth(), 1);
 }
 
+/** ¿Ese día corresponde sueldo según la configuración (domingos, días libres, feriados)? No mira si el mes ya pasó. */
+function diaCobraSueldo(config: ConfigSueldoDiario, fecha: string): boolean {
+  const f = partesFecha(fecha);
+  if (!f) return false;
+  if (!config.domingos && new Date(f.y, f.m0, f.d).getDay() === 0) return false;
+  if (config.diasLibres.includes(fecha)) return false;
+  if (config.feriados.includes(fecha) && !config.feriadosTrabajados.includes(fecha)) return false;
+  return true;
+}
+
+const fechaDe = (d: Date) => fechaIso(d.getFullYear(), d.getMonth(), d.getDate());
+const hoyIso = fechaDe;
+
+/**
+ * Lo que arrastra el sueldo hasta ayer (sin contar hoy): lo que correspondía
+ * cobrar en los días de trabajo desde `arrastreDesde` menos lo que se cobró.
+ * Positivo = te quedaron debiendo (se suma a hoy); negativo = cobraste de más
+ * (se descuenta de hoy). 0 si el arrastre está apagado o todavía no empezó.
+ * `cobrados` es lo cobrado de sueldo cada día, de TODO el período.
+ */
+export function arrastreSueldo(
+  config: ConfigSueldoDiario,
+  hoy: Date,
+  cobrados: Readonly<Record<string, number>>,
+): number {
+  const desde = config.arrastreDesde ?? "";
+  const hasta = hoyIso(hoy);
+  const inicio = partesFecha(desde);
+  if (!inicio || !(config.monto > 0) || desde >= hasta) return 0;
+  let devengado = 0;
+  for (let i = 0; i < 3650; i++) {
+    const f = fechaDe(new Date(inicio.y, inicio.m0, inicio.d + i));
+    if (f >= hasta) break;
+    if (diaCobraSueldo(config, f)) devengado += config.monto;
+  }
+  let cobrado = 0;
+  for (const [f, m] of Object.entries(cobrados)) if (f >= desde && f < hasta) cobrado += m;
+  return Math.round((devengado - cobrado) * 100) / 100;
+}
+
+/**
+ * Arrastre con el que entra cada día desde hoy hasta `hasta` (inclusive). Lo
+ * que se debe de ayer se suma a hoy; lo cobrado de más se va descontando de los
+ * días siguientes. Se supone que lo que falta se cobra el mismo día.
+ */
+function arrastresDesdeHoy(
+  config: ConfigSueldoDiario,
+  hasta: string,
+  hoy: Date,
+  cobrados: Readonly<Record<string, number>>,
+): Map<string, number> {
+  const out = new Map<string, number>();
+  const h = hoyIso(hoy);
+  let c = arrastreSueldo(config, hoy, cobrados);
+  for (let i = 0; i < 800; i++) {
+    const f = fechaDe(new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate() + i));
+    if (f > hasta) break;
+    out.set(f, c);
+    const base = diaCobraSueldo(config, f) ? config.monto : 0;
+    c = Math.min(0, c + base - (f === h ? (cobrados[f] ?? 0) : 0));
+  }
+  return out;
+}
+
 /**
  * Cobro previsto de cada día del mes, para ver el mes entero (totales, ahorros).
  * Los días anteriores a hoy vienen `cumplidos`: ya son reales y están en las
@@ -336,11 +407,38 @@ export function sueldoDiarioEnMes(
   const feriados = new Set(config.feriados);
   const trabajados = new Set(config.feriadosTrabajados);
   const desdeHoy = fechaIso(hoy.getFullYear(), hoy.getMonth(), hoy.getDate());
+  const arrastre =
+    config.arrastreDesde && config.arrastreDesde <= desdeHoy
+      ? arrastresDesdeHoy(config, fechaIso(key.year, key.month, diasEnMes(key.year, key.month)), hoy, cobrados)
+      : null;
   const out: Ocurrencia[] = [];
   for (let dia = 1; dia <= diasEnMes(key.year, key.month); dia++) {
     const fecha = fechaIso(key.year, key.month, dia);
-    if (!diaConSueldoAutomatico(fecha, config.domingos, hoy) || libres.has(fecha)) continue;
-    if (feriados.has(fecha) && !trabajados.has(fecha)) continue;
+    const trabaja =
+      diaConSueldoAutomatico(fecha, config.domingos, hoy) &&
+      !libres.has(fecha) &&
+      !(feriados.has(fecha) && !trabajados.has(fecha));
+    if (arrastre && fecha >= desdeHoy) {
+      // Con arrastre: lo de hoy = el día + lo que se debe (o menos lo cobrado de más) − lo cobrado hoy.
+      const debe = Math.max(
+        0,
+        (trabaja ? config.monto : 0) + (arrastre.get(fecha) ?? 0) - (fecha === desdeHoy ? (cobrados[fecha] ?? 0) : 0),
+      );
+      if (debe <= 0 && !trabaja) continue;
+      out.push({
+        clave: `sd-${fecha}`,
+        fecha,
+        tipo: "ingreso",
+        titulo: TITULO_SUELDO,
+        monto: debe > 0 ? debe : config.monto,
+        moneda: "ARS",
+        origen: "sueldo_diario",
+        cumplida: debe <= 0,
+        repite: true,
+      });
+      continue;
+    }
+    if (!trabaja) continue;
     // Lo cobrado ese día ya está en la cuenta: sólo queda previsto el resto (si no, nada).
     const cobrado = cobrados[fecha] ?? 0;
     const falta = config.monto - cobrado;
@@ -562,10 +660,15 @@ export function sueldoCobradoPorDia(transacciones: Transaccion[]): Record<string
 
 /** Cómo viene el sueldo de hoy: lo que prevé el calendario, lo que ya cobraste y lo que falta. */
 export interface SueldoDeHoy {
+  /** Lo que corresponde al día (sin arrastre ni lo ya cobrado). */
   previsto: number;
   cobrado: number;
-  /** Lo que falta cobrar (nunca negativo). */
+  /** Diferencia de días anteriores: + te deben, − cobraste de más. 0 si el arrastre está apagado. */
+  arrastre: number;
+  /** Lo que falta cobrar hoy: día + arrastre − cobrado (nunca negativo). */
   falta: number;
+  /** Lo que vale un turno, para cobrar de a medio día (si está configurado). */
+  montoTurno?: number;
 }
 
 /**
@@ -579,13 +682,26 @@ export function sueldoDeHoy(
   hoy: Date = new Date(),
 ): SueldoDeHoy {
   const fecha = fechaIso(hoy.getFullYear(), hoy.getMonth(), hoy.getDate());
-  // Sin descontar lo cobrado: acá se quiere el sueldo entero del día.
-  const sinCobros: DatosCalendario = { ...datos, sueldoCobradoPorDia: undefined };
+  // Sin descontar lo cobrado ni arrastrar: acá se quiere el sueldo entero del día.
+  const cfg = datos.sueldoDiario;
+  const sinCobros: DatosCalendario = {
+    ...datos,
+    sueldoCobradoPorDia: undefined,
+    sueldoDiario: cfg && { ...cfg, arrastreDesde: undefined },
+  };
   const previsto = ocurrenciasDelMes(sinCobros, monthKey(hoy), hoy)
     .filter((o) => o.fecha === fecha && (o.origen === "sueldo_diario" || esOcurrenciaSueldo(o)))
     .reduce((s, o) => s + o.monto, 0);
-  const cobrado = sueldoCobradoPorDia(transacciones)[fecha] ?? 0;
-  return { previsto, cobrado, falta: Math.max(0, previsto - cobrado) };
+  const cobrados = sueldoCobradoPorDia(transacciones);
+  const cobrado = cobrados[fecha] ?? 0;
+  const arrastre = cfg?.arrastreDesde ? arrastreSueldo(cfg, hoy, cobrados) : 0;
+  return {
+    previsto,
+    cobrado,
+    arrastre,
+    falta: Math.max(0, Math.round((previsto + arrastre - cobrado) * 100) / 100),
+    ...(cfg?.montoTurno ? { montoTurno: cfg.montoTurno } : {}),
+  };
 }
 
 /** Cuántos días de diferencia puede haber entre un movimiento y su previsión para darlos por el mismo. */

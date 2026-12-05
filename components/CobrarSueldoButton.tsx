@@ -10,31 +10,44 @@ import { cobrarSueldo } from "@/lib/actions";
 import { bovedaDB } from "@/lib/db";
 import { FERIADOS } from "@/lib/feriados";
 import { sueldoDeHoy, type SueldoDeHoy } from "@/lib/previsiones";
-import { getSueldoDiarioConfig } from "@/lib/sueldoDiario";
+import { getSueldoDiarioConfig, inicioCobrosSueldo } from "@/lib/sueldoDiario";
 import { formatMoneda } from "@/lib/utils";
-import { Card, inputCls, btnCls } from "@/components/ui";
+import { Card, inputCls, btnCls, btnGhostCls } from "@/components/ui";
 
 /** Sueldo de hoy según el calendario (lo previsto, lo cobrado y lo que falta). */
-function useSueldoDeHoy(): SueldoDeHoy | undefined {
+function useSueldoDeHoy(): (SueldoDeHoy & { conArrastre: boolean }) | undefined {
   return useLiveQuery(async () => {
     const hoy = new Date();
-    const inicioDelDia = new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate()).toISOString();
-    const [previsiones, sueldoDiario, transacciones] = await Promise.all([
-      bovedaDB.previsiones.toArray(),
-      getSueldoDiarioConfig(),
-      bovedaDB.transacciones.filter((t) => t.fecha >= inicioDelDia).toArray(),
-    ]);
-    return sueldoDeHoy(
-      { previsiones, suscripciones: [], tarjetas: [], deudas: [], sueldoDiario, feriados: FERIADOS },
-      transacciones,
-      hoy,
-    );
+    const [previsiones, sueldoDiario] = await Promise.all([bovedaDB.previsiones.toArray(), getSueldoDiarioConfig()]);
+    // Con arrastre hace falta todo lo cobrado desde que empezó; si no, sólo lo de hoy.
+    const desde = inicioCobrosSueldo(sueldoDiario, hoy);
+    const transacciones = await bovedaDB.transacciones.filter((t) => t.fecha >= desde).toArray();
+    return {
+      ...sueldoDeHoy(
+        { previsiones, suscripciones: [], tarjetas: [], deudas: [], sueldoDiario, feriados: FERIADOS },
+        transacciones,
+        hoy,
+      ),
+      conArrastre: !!sueldoDiario.arrastreDesde,
+    };
   }, []);
 }
 
 /** Lo que dice el calendario del sueldo de hoy, en una línea. */
 function estadoDelDia(h: SueldoDeHoy | undefined): string | null {
   if (!h) return null;
+  if (h.arrastre !== 0) {
+    const dif = formatMoneda(Math.abs(h.arrastre), "ARS");
+    const prefijo =
+      h.arrastre < 0
+        ? `Cobraste ${dif} de más en días anteriores: se descuenta hoy.`
+        : `Te quedaron debiendo ${dif} de días anteriores: se suman hoy.`;
+    const resto =
+      h.falta > 0
+        ? `Hoy te corresponden ${formatMoneda(h.falta, "ARS")}${h.cobrado > 0 ? " más" : ""}.`
+        : "Hoy no te corresponde cobrar más.";
+    return `${prefijo} ${resto}`;
+  }
   if (h.cobrado > 0) {
     return h.falta > 0
       ? `Hoy cobraste ${formatMoneda(h.cobrado, "ARS")}; el calendario prevé ${formatMoneda(h.falta, "ARS")} más.`
@@ -58,12 +71,13 @@ export default function CobrarSueldoButton() {
   const [montoInput, setMontoInput] = useState("");
   const [cobrando, setCobrando] = useState(false);
 
-  const sugerido = hoy && hoy.falta > 0 ? hoy.falta : montoConfigurado;
+  // Con arrastre el monto sugerido es lo que falta hoy (puede ser 0 si ya cobraste de más); sin él, el de Configuración.
+  const sugerido = hoy?.conArrastre ? hoy.falta : hoy && hoy.falta > 0 ? hoy.falta : montoConfigurado;
   const montoStr =
     montoInput !== "" ? montoInput : sugerido && sugerido > 0 ? String(sugerido) : "";
 
-  async function cobrar() {
-    const m = Number(montoStr);
+  async function cobrar(monto?: number) {
+    const m = monto ?? Number(montoStr);
     if (!(m > 0)) {
       toast.error("Ingresá un monto válido.");
       return;
@@ -97,12 +111,22 @@ export default function CobrarSueldoButton() {
       />
       <button
         type="button"
-        onClick={cobrar}
+        onClick={() => cobrar()}
         disabled={cobrando || !(Number(montoStr) > 0)}
         className={btnCls}
       >
         {cobrando ? "Acreditando…" : "Cobrar"}
       </button>
+      {hoy && hoy.montoTurno && hoy.falta > 0 ? (
+        <button
+          type="button"
+          onClick={() => cobrar(Math.min(hoy.falta, hoy.montoTurno as number))}
+          disabled={cobrando}
+          className={btnGhostCls}
+        >
+          Cobrar 1 turno ({formatMoneda(Math.min(hoy.falta, hoy.montoTurno), "ARS")})
+        </button>
+      ) : null}
       <span className="basis-full text-xs text-subtle">
         {estadoDelDia(hoy) ?? "a Mercado Pago · podés cambiar el monto antes de cobrar"}{" "}
         <Link href="/calendario" className="text-emerald-400 hover:underline">

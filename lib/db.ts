@@ -559,6 +559,8 @@ export const CLAVE_TARIFA_TURNO_COMPLETO = "tarifa_turno_completo";
  * "1"/"0" si los domingos cuentan, y un JSON con los días ("yyyy-MM-dd") sin sueldo.
  */
 export const CLAVE_SUELDO_DOMINGOS = "sueldo_diario_domingos";
+/** Desde qué día ("yyyy-MM-dd") se arrastra la diferencia entre lo que corresponde cobrar y lo cobrado. Vacío = apagado. */
+export const CLAVE_SUELDO_ARRASTRE_DESDE = "sueldo_diario_arrastre_desde";
 export const CLAVE_SUELDO_DIAS_LIBRES = "sueldo_diario_dias_libres";
 /** JSON con los feriados ("yyyy-MM-dd") en los que sí se trabaja. */
 export const CLAVE_SUELDO_FERIADOS_TRABAJADOS = "sueldo_diario_feriados_trabajados";

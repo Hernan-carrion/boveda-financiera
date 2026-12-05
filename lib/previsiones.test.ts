@@ -19,6 +19,7 @@ import {
   saldoRealPorDia,
   saldosDelCalendario,
   sueldoDiarioEnMes,
+  arrastreSueldo,
   suscripcionesEnMes,
   tarjetasEnMes,
   totalesDelMes,
@@ -1031,10 +1032,11 @@ describe("sueldo cobrado a medias y sueldoDeHoy", () => {
   });
 
   test("sueldoDeHoy: previsto, cobrado y falta", () => {
-    assert.deepEqual(sueldoDeHoy(datos({ sueldoDiario: cfg }), [], hoy), { previsto: 40000, cobrado: 0, falta: 40000 });
+    assert.deepEqual(sueldoDeHoy(datos({ sueldoDiario: cfg }), [], hoy), { previsto: 40000, cobrado: 0, arrastre: 0, falta: 40000 });
     assert.deepEqual(sueldoDeHoy(datos({ sueldoDiario: cfg }), [cobro(15000)], hoy), {
       previsto: 40000,
       cobrado: 15000,
+      arrastre: 0,
       falta: 25000,
     });
   });
@@ -1044,7 +1046,7 @@ describe("sueldo cobrado a medias y sueldoDeHoy", () => {
       [cobro(50000), cobro(40000, { fecha: new Date(2026, 11, 3, 10).toISOString() })],
       hoy,
     );
-    assert.deepEqual(r, { previsto: 40000, cobrado: 50000, falta: 0 });
+    assert.deepEqual(r, { previsto: 40000, cobrado: 50000, arrastre: 0, falta: 0 });
   });
   test("sueldoDeHoy: un día sin sueldo previsto (domingo apagado, día libre) da 0", () => {
     const sinDomingos = { ...cfg, domingos: false };
@@ -1056,5 +1058,89 @@ describe("sueldo cobrado a medias y sueldoDeHoy", () => {
     assert.equal(sueldoDeHoy(datos(), [], hoy).previsto, 0);
     const manual = prev({ id: 3, tipo: "ingreso", titulo: "Sueldo", fecha: "2026-12-04", monto: 30000 });
     assert.equal(sueldoDeHoy(datos({ previsiones: [manual] }), [], hoy).previsto, 30000);
+  });
+});
+
+describe("arrastre del sueldo diario (dos turnos de 20.000, lo cobrado de más o de menos pasa al día siguiente)", () => {
+  const cfg = (extra: Partial<ConfigSueldoDiario> = {}): ConfigSueldoDiario => ({
+    monto: 40000,
+    montoTurno: 20000,
+    domingos: true,
+    diasLibres: [],
+    feriados: [],
+    feriadosTrabajados: [],
+    arrastreDesde: "2026-12-10",
+    ...extra,
+  });
+  const hoy = (d: number) => new Date(2026, 11, d, 12);
+  const deHoy = (c: ConfigSueldoDiario, d: number, cobrados: Record<string, number> = {}) =>
+    sueldoDiarioEnMes(c, dic, hoy(d), cobrados).find((o) => o.fecha === `2026-12-${String(d).padStart(2, "0")}`)!;
+
+  test("arrastreSueldo: sin diferencias vale 0; apagado o sin empezar también", () => {
+    assert.equal(arrastreSueldo(cfg(), hoy(10), {}), 0); // el arrastre empieza hoy: nada que arrastrar
+    assert.equal(arrastreSueldo(cfg({ arrastreDesde: undefined }), hoy(12), {}), 0);
+    assert.equal(arrastreSueldo(cfg(), hoy(12), { "2026-12-10": 40000, "2026-12-11": 40000 }), 0);
+  });
+
+  test("cobrar de más hoy: mañana se descuenta (retiró 60.000 → mañana corresponden 20.000)", () => {
+    const cobrados = { "2026-12-10": 60000 };
+    assert.equal(arrastreSueldo(cfg(), hoy(11), cobrados), -20000);
+    assert.equal(deHoy(cfg(), 11, cobrados).monto, 20000);
+    // y hoy mismo ya está cumplido, no queda nada por cobrar
+    assert.equal(deHoy(cfg(), 10, cobrados).cumplida, true);
+  });
+
+  test("retiro de más que pasa de un día: se sigue descontando los días siguientes", () => {
+    const cobrados = { "2026-12-10": 100000 }; // +60.000 de más
+    assert.equal(arrastreSueldo(cfg(), hoy(11), cobrados), -60000);
+    // Visto desde el 11: lo de los días siguientes se proyecta con el descuento que queda.
+    const o = (d: number) => sueldoDiarioEnMes(cfg(), dic, hoy(11), cobrados).find((x) => x.fecha === `2026-12-${d}`)!;
+    assert.equal(o(11).cumplida, true); // 40.000 − 60.000: nada que cobrar
+    assert.equal(o(12).monto, 20000); // quedaban −20.000
+    assert.equal(o(13).monto, 40000); // ya saldado
+  });
+
+  test("cobrar de menos hoy: lo que falta se suma a mañana (cobró 30.000 → mañana 50.000)", () => {
+    const cobrados = { "2026-12-10": 30000 };
+    assert.equal(arrastreSueldo(cfg(), hoy(11), cobrados), 10000);
+    assert.equal(deHoy(cfg(), 11, cobrados).monto, 50000);
+    const manana = sueldoDiarioEnMes(cfg(), dic, hoy(11), cobrados).find((x) => x.fecha === "2026-12-12")!;
+    assert.equal(manana.monto, 40000); // se supone que lo adeudado se cobra hoy mismo
+  });
+
+  test("lo que se debe se acumula varios días si no se cobra", () => {
+    // Nada cobrado el 10 y el 11: el 12 corresponden 3 días.
+    assert.equal(arrastreSueldo(cfg(), hoy(12), {}), 80000);
+    assert.equal(deHoy(cfg(), 12, {}).monto, 120000);
+  });
+
+  test("hoy se descuenta lo ya cobrado hoy del día más el arrastre", () => {
+    const cobrados = { "2026-12-10": 30000, "2026-12-11": 20000 };
+    assert.equal(deHoy(cfg(), 11, cobrados).monto, 30000); // 40.000 + 10.000 − 20.000
+  });
+
+  test("un día sin sueldo (domingo apagado) igual muestra lo que te deben", () => {
+    const c = cfg({ domingos: false, arrastreDesde: "2026-12-09" });
+    const o = sueldoDiarioEnMes(c, dic, hoy(13), { "2026-12-12": 30000 }); // 13 = domingo
+    const dom = o.find((x) => x.fecha === "2026-12-13");
+    assert.ok(dom, "debería ofrecer cobrar lo adeudado");
+    // 9, 10, 11 y 12 corresponden (160.000), se cobró 30.000 el 12
+    assert.equal(dom!.monto, 130000);
+  });
+
+  test("sin arrastre el sueldo diario se comporta como antes", () => {
+    const sin = cfg({ arrastreDesde: undefined });
+    assert.equal(deHoy(sin, 11, { "2026-12-10": 60000 }).monto, 40000);
+  });
+
+  test("sueldoDeHoy trae día, arrastre y lo que falta", () => {
+    const c = cfg();
+    const tx = (dia: number, monto: number) =>
+      ({ cuenta_id: 2, tipo: "ingreso", monto, moneda: "ARS", categoria: "Sueldo", descripcion: "s", fecha: new Date(2026, 11, dia, 10).toISOString() }) as Transaccion;
+    const r = sueldoDeHoy(datos({ sueldoDiario: c }), [tx(10, 60000), tx(11, 10000)], hoy(11));
+    assert.deepEqual(
+      { previsto: r.previsto, cobrado: r.cobrado, arrastre: r.arrastre, falta: r.falta, montoTurno: r.montoTurno },
+      { previsto: 40000, cobrado: 10000, arrastre: -20000, falta: 10000, montoTurno: 20000 },
+    );
   });
 });

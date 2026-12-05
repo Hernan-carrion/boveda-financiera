@@ -44,6 +44,7 @@ import Interruptor from "@/components/Interruptor";
 import PrevisionForm from "@/components/PrevisionForm";
 import SugeridasArgentina from "@/components/SugeridasArgentina";
 import { PrevistoVsReal, SaldoEstimado } from "@/components/ProyeccionCalendario";
+import { SaldosCuentasCalendario } from "@/components/SaldosCuentasCalendario";
 
 const MONEDAS: Moneda[] = ["ARS", "USD"];
 
@@ -244,6 +245,7 @@ export default function CalendarioPage() {
           Son sólo previsiones: no mueven plata ni tocan tus saldos hasta que las registrás como
           movimiento. Las suscripciones activas y los resúmenes de tarjeta aparecen solos como gastos.
         </p>
+        <SaldosCuentasCalendario cuentas={cuentas ?? []} />
         <SaldoEstimado proyeccion={proyeccion} etiquetaMes={etiquetaMes} />
         <div className="mt-3">
           {monedasAMostrar.map((moneda) => {

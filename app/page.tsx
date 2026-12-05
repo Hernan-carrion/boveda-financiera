@@ -18,6 +18,7 @@ import { bovedaDB, type Transaccion, type Moneda } from "@/lib/db";
 import { getCotizacionUSD } from "@/lib/config";
 import { consolidarPatrimonio } from "@/lib/patrimonio";
 import { calcularAvances } from "@/lib/presupuestos";
+import { textoDeRitmo } from "@/lib/presupuestosRitmoTexto";
 import { getSaludFinanciera } from "@/lib/metrics";
 import { formatMoneda, formatMonedaCompact, formatFecha, cn, periodoActual } from "@/lib/utils";
 import QuickInput from "@/components/QuickInput";
@@ -330,6 +331,7 @@ export default function DashboardPage() {
                   {formatMoneda(a.gastado, a.presupuesto.moneda)} de{" "}
                   {formatMoneda(a.presupuesto.monto_limite, a.presupuesto.moneda)}
                 </p>
+                {textoDeRitmo(a) && <p className="mt-1 text-xs text-orange-400">{textoDeRitmo(a)}</p>}
               </div>
             ))}
           </div>

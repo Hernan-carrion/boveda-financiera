@@ -6,6 +6,7 @@ import { Plus, Target, Trash2 } from "lucide-react";
 import { bovedaDB, type Moneda } from "@/lib/db";
 import { CATEGORIAS_EGRESO } from "@/lib/categorizer";
 import { calcularAvances } from "@/lib/presupuestos";
+import { textoDeRitmo } from "@/lib/presupuestosRitmoTexto";
 import { borrarPresupuesto, guardarPresupuesto } from "@/lib/presupuestosActions";
 import { formatMoneda, periodoActual, cn } from "@/lib/utils";
 import { ProgressBar } from "@/components/ProgressBar";
@@ -81,6 +82,7 @@ export default function PresupuestosPage() {
                   </span>
                 </div>
                 <ProgressBar pct={a.pct} estado={a.estado} />
+                {textoDeRitmo(a) && <p className="text-xs text-orange-400">{textoDeRitmo(a)}</p>}
                 <div className="flex items-center justify-between text-xs text-subtle">
                   <span>{a.pct.toFixed(0)}% consumido</span>
                   <span className="flex items-center gap-3">

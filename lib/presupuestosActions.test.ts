@@ -3,7 +3,13 @@ import assert from "node:assert/strict";
 import { reiniciarBase } from "./test-support/baseLimpia";
 import { bovedaDB } from "./db";
 import { calcularAvances, totalPresupuestado } from "./presupuestos";
-import { borrarMeta, borrarPresupuesto, guardarPresupuesto } from "./presupuestosActions";
+import {
+  borrarMeta,
+  borrarPresupuesto,
+  copiarPresupuestosAlEmpezarElMes,
+  copiarPresupuestosDelMesAnterior,
+  guardarPresupuesto,
+} from "./presupuestosActions";
 
 beforeEach(reiniciarBase);
 
@@ -61,5 +67,41 @@ describe("borrar es lógico", () => {
     );
     await borrarMeta(id);
     assert.equal((await bovedaDB.metas_ahorro.get(id))?.eliminado, true);
+  });
+});
+
+describe("copiar presupuestos del mes anterior", () => {
+  const dic = { categoria: "Comida", monto_limite: 50000, moneda: "ARS" as const, mes: "2026-12" };
+
+  test("copia los límites a enero (cruzando de año) y no pisa los que ya hay", async () => {
+    await guardarPresupuesto(dic);
+    await guardarPresupuesto({ ...dic, categoria: "Salidas", monto_limite: 20000 });
+    await guardarPresupuesto({ ...dic, mes: "2027-01", monto_limite: 99 }); // ya existe en enero
+    assert.equal(await copiarPresupuestosDelMesAnterior("2027-01"), 1);
+    const enero = (await bovedaDB.presupuestos.toArray()).filter((p) => p.mes === "2027-01");
+    assert.deepEqual(
+      enero.map((p) => [p.categoria, p.monto_limite]).sort(),
+      [["Comida", 99], ["Salidas", 20000]],
+    );
+  });
+
+  test("no copia los borrados ni nada si el mes anterior está vacío", async () => {
+    await guardarPresupuesto(dic);
+    const [p] = await bovedaDB.presupuestos.toArray();
+    await borrarPresupuesto(p.id as number);
+    assert.equal(await copiarPresupuestosDelMesAnterior("2027-01"), 0);
+    assert.equal(await copiarPresupuestosDelMesAnterior("2030-05"), 0);
+  });
+
+  test("al empezar el mes copia una sola vez: si los borrás después no vuelven", async () => {
+    await guardarPresupuesto(dic);
+    assert.equal(await copiarPresupuestosAlEmpezarElMes("2027-01"), 1);
+    const [enero] = (await bovedaDB.presupuestos.toArray()).filter((p) => p.mes === "2027-01");
+    await borrarPresupuesto(enero.id as number);
+    assert.equal(await copiarPresupuestosAlEmpezarElMes("2027-01"), 0);
+    assert.equal((await bovedaDB.presupuestos.toArray()).filter((p) => p.mes === "2027-01" && !p.eliminado).length, 0);
+    // y al mes siguiente vuelve a copiar
+    await guardarPresupuesto({ ...dic, mes: "2027-02" });
+    assert.equal(await copiarPresupuestosAlEmpezarElMes("2027-03"), 1);
   });
 });

@@ -21,6 +21,7 @@ const filas = (extra: Partial<FilasServidor> = {}): FilasServidor => ({
   tarjetas: [],
   deudas_tarjetas: [],
   configuracion: [],
+  dias_trabajados: [],
   ...extra,
 });
 

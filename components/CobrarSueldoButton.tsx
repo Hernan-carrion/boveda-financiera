@@ -13,6 +13,7 @@ import { sueldoDeHoy, type SueldoDeHoy } from "@/lib/previsiones";
 import { getSueldoDiarioConfig, inicioCobrosSueldo } from "@/lib/sueldoDiario";
 import { formatMoneda } from "@/lib/utils";
 import { Card, inputCls, btnCls, btnGhostCls } from "@/components/ui";
+import SaldoSueldo from "@/components/SaldoSueldo";
 
 /** Sueldo de hoy según el calendario (lo previsto, lo cobrado y lo que falta). */
 function useSueldoDeHoy(): (SueldoDeHoy & { conArrastre: boolean }) | undefined {
@@ -127,6 +128,7 @@ export default function CobrarSueldoButton() {
           Cobrar 1 turno ({formatMoneda(Math.min(hoy.falta, hoy.montoTurno), "ARS")})
         </button>
       ) : null}
+      {hoy?.conArrastre && <SaldoSueldo saldo={hoy.saldo} className="basis-full text-xs text-subtle" />}
       <span className="basis-full text-xs text-subtle">
         {estadoDelDia(hoy) ?? "a Mercado Pago · podés cambiar el monto antes de cobrar"}{" "}
         <Link href="/calendario" className="text-emerald-400 hover:underline">

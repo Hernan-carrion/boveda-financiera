@@ -79,4 +79,27 @@ test.describe("flujos críticos", () => {
     await expect(page.getByPlaceholder("Monto")).toHaveValue("20000");
     await expect(page.getByRole("button", { name: /Cobrar 1 turno/ })).toBeVisible();
   });
+
+  test("el saldo del sueldo (a favor / en contra) es el mismo en dashboard, calendario y cuenta sueldo", async ({ page }) => {
+    await page.clock.install({ time: new Date("2026-12-10T15:00:00") });
+    await page.goto("/configuracion");
+    await page.getByRole("switch", { name: /Llevar la cuenta del sueldo entre días/ }).click();
+    await expect(page.getByText(/se cuenta desde hoy/)).toBeVisible();
+
+    // Hoy trabajé sólo un turno (medio) en la Cuenta sueldo: corresponden 20.000.
+    await page.goto("/sueldo");
+    await page.getByRole("button", { name: "10", exact: true }).click();
+    await page.goto("/");
+    await expect(page.getByPlaceholder("Monto")).toHaveValue("20000");
+    await expect(page.getByText(/Saldo del sueldo:.*A tu favor/)).toBeVisible(); // todavía no cobré: me deben
+
+    // Cobro 40.000 (de más): queda 20.000 en contra, y se ve igual en las tres pantallas.
+    await page.getByPlaceholder("Monto").fill("40000");
+    await page.getByRole("button", { name: "Cobrar", exact: true }).click();
+    await expect(page.getByText(/Sueldo acreditado a Mercado Pago/)).toBeVisible();
+    for (const ruta of ["/", "/calendario", "/sueldo"]) {
+      await page.goto(ruta);
+      await expect(page.getByText(/Saldo del sueldo:.*En tu contra.*20.000/)).toBeVisible();
+    }
+  });
 });

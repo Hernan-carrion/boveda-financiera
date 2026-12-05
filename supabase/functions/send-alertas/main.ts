@@ -82,6 +82,7 @@ Deno.serve(async (req) => {
       suscripciones: await leer("suscripciones"),
       tarjetas: await leer("tarjetas"),
       deudas_tarjetas: await leer("deudas_tarjetas"),
+      dias_trabajados: await leer("dias_trabajados"),
     };
 
     const contexto = armarContexto(filas, ahora);

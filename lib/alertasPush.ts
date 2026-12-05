@@ -1,6 +1,6 @@
 import { CLAVE_PUSH_ALERTA_SALDO, CLAVE_PUSH_CIERRE_DIA } from "./clavesConfig";
 import { cierreDelDia } from "./cierreDia";
-import type { Cuenta, DeudaTarjeta, Prevision, Suscripcion, Tarjeta, Transaccion } from "./db";
+import type { Cuenta, DeudaTarjeta, DiaTrabajado, Prevision, Suscripcion, Tarjeta, Transaccion } from "./db";
 import { FERIADOS } from "./feriados";
 import { sueldoCobradoPorDia, type DatosCalendario } from "./previsiones";
 import { riesgoDelMes } from "./riesgo";
@@ -29,6 +29,7 @@ export interface FilasServidor {
   tarjetas: Tarjeta[];
   deudas_tarjetas: DeudaTarjeta[];
   configuracion: { clave: string; valor: string }[];
+  dias_trabajados: DiaTrabajado[];
 }
 
 export interface Aviso {
@@ -83,7 +84,7 @@ export function armarContexto(filas: FilasServidor, ahoraMs: number): Contexto {
     suscripciones: filas.suscripciones.map(sinNulos),
     tarjetas: filas.tarjetas.map(sinNulos),
     deudas: filas.deudas_tarjetas.map(sinNulos),
-    sueldoDiario: construirConfigSueldoDiario(leer),
+    sueldoDiario: construirConfigSueldoDiario(leer, filas.dias_trabajados.map(sinNulos)),
     feriados: FERIADOS,
     sueldoCobradoPorDia: sueldoCobradoPorDia(transacciones),
   };

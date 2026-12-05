@@ -39,6 +39,7 @@ describe("Edge Function send-alertas empaquetada", () => {
     const ahora = RealDate.parse("2026-12-11T02:30:00Z");
     const tablas: Record<string, unknown[]> = {
       configuracion: [],
+      dias_trabajados: [],
       cuentas: [{ id: 2, nombre: "Mercado Pago", tipo: "digital", moneda: "ARS", saldo: 90000 }],
       transacciones: [{ id: 1, cuenta_id: 2, tipo: "egreso", monto: 7000, moneda: "ARS", categoria: "Comida", descripcion: "x", fecha: "2026-12-11T01:30:00Z", eliminado: null }],
       previsiones: [],

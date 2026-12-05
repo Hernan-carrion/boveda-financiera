@@ -21,6 +21,7 @@ import {
   proyectarSaldo,
   realDelMes,
   saldosDelCalendario,
+  saldoSueldo,
   sueldoCobradoPorDia,
   resumenSueldos,
   sueldosPorDia,
@@ -209,6 +210,11 @@ export default function CalendarioPage() {
           }}
           resumen={resumenDeSueldos}
           saldoEstimado={proyeccion.ARS?.saldoEstimado}
+          saldoSueldo={
+            sueldoDiario?.arrastreDesde
+              ? saldoSueldo(sueldoDiario, new Date(), datos.sueldoCobradoPorDia ?? {})
+              : undefined
+          }
           etiquetaMes={etiquetaMes}
         />
         <Card className="p-3 sm:p-5">

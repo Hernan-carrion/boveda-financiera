@@ -6,6 +6,9 @@ import { Wallet, Percent, Briefcase } from "lucide-react";
 import { bovedaDB } from "@/lib/db";
 import { CATEGORIA_COMISION, CATEGORIA_TRABAJO_INDEPENDIENTE } from "@/lib/categorizer";
 import { getTarifasTurno } from "@/lib/config";
+import { getSueldoDiarioConfig, inicioCobrosSueldo } from "@/lib/sueldoDiario";
+import { saldoSueldo, sueldoCobradoPorDia } from "@/lib/previsiones";
+import SaldoSueldo from "@/components/SaldoSueldo";
 import { monthKey, formatMonthLabel } from "@/lib/historical";
 import {
   diasDelMes,
@@ -37,6 +40,16 @@ export default function SueldoPage() {
     () => bovedaDB.dias_trabajados.toArray(),
     [],
   );
+  // Calendario y dashboard usan lo mismo: la config del sueldo diario y lo cobrado de sueldo.
+  const configSueldo = useLiveQuery(() => getSueldoDiarioConfig(), []);
+  const saldo = useLiveQuery(async () => {
+    const cfg = await getSueldoDiarioConfig();
+    if (!cfg.arrastreDesde) return null;
+    const hoy = new Date();
+    const desde = inicioCobrosSueldo(cfg, hoy);
+    const cobrados = sueldoCobradoPorDia(await bovedaDB.transacciones.filter((t) => t.fecha >= desde).toArray());
+    return { saldo: saldoSueldo(cfg, hoy, cobrados), desde: cfg.arrastreDesde };
+  }, []);
   const cuentaMercadoPago = useLiveQuery(
     () => bovedaDB.cuentas.where("nombre").equals("Mercado Pago").first(),
     [],
@@ -77,6 +90,11 @@ export default function SueldoPage() {
     estimacion && estimacion.totalTurnoCompleto > 0
       ? (totales.total / estimacion.totalTurnoCompleto) * 100
       : null;
+
+  const libres = new Set(configSueldo?.diasLibres ?? []);
+  const feriados = new Set(configSueldo?.feriados ?? []);
+  const feriadosTrabajados = new Set(configSueldo?.feriadosTrabajados ?? []);
+  const esLibre = (fecha: string) => libres.has(fecha) || (feriados.has(fecha) && !feriadosTrabajados.has(fecha));
 
   async function tocarDia(fecha: string) {
     const actual = mapa.get(fecha)?.turno ?? "ninguno";
@@ -138,7 +156,11 @@ export default function SueldoPage() {
           <div className="mb-3 flex flex-wrap items-center gap-4 text-xs text-zinc-400">
             <span className="flex items-center gap-1.5">
               <span className="size-3 rounded border border-line bg-surface" />
-              Sin marcar
+              Sin marcar (cuenta como día completo)
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="size-3 rounded border border-dashed border-zinc-600" />
+              Libre / feriado (marcalo para que cuente)
             </span>
             <span className="flex items-center gap-1.5">
               <span className="size-3 rounded border border-amber-500/40 bg-amber-500/15" />
@@ -171,7 +193,9 @@ export default function SueldoPage() {
                   className={cn(
                     "flex aspect-square flex-col items-center justify-center rounded-lg border text-sm font-medium tabular-nums transition-colors",
                     c.esLaboral
-                      ? colorCelda[turno]
+                      ? turno === "ninguno" && esLibre(c.fecha)
+                        ? "border-dashed border-zinc-600 bg-transparent text-zinc-500 hover:bg-zinc-800/60"
+                        : colorCelda[turno]
                       : "border-transparent bg-transparent text-zinc-700",
                   )}
                 >
@@ -180,6 +204,27 @@ export default function SueldoPage() {
               );
             })}
           </div>
+        </Card>
+      </section>
+
+      <section>
+        <SectionTitle>Saldo del sueldo</SectionTitle>
+        <Card className="flex flex-col gap-1">
+          {saldo ? (
+            <>
+              <SaldoSueldo saldo={saldo.saldo} className="text-lg text-zinc-200" />
+              <p className="text-xs text-subtle">
+                Desde el {saldo.desde}: lo que correspondía cobrar (según los turnos que marcaste; un día sin marcar
+                cuenta como completo, salvo libres y feriados) menos lo que cobraste con &quot;Cobrar sueldo&quot;. El
+                mismo saldo se ve en el dashboard y en el calendario, y manda en lo que se prevé cobrar mañana.
+              </p>
+            </>
+          ) : (
+            <p className="text-sm text-muted">
+              Para llevar la cuenta de lo cobrado de más o de menos, prendé &quot;Llevar la cuenta del sueldo entre
+              días&quot; en Configuración.
+            </p>
+          )}
         </Card>
       </section>
 

@@ -29,8 +29,11 @@ export async function getSueldoDiarioConfig(): Promise<ConfigSueldoDiario> {
     CLAVE_SUELDO_FERIADOS_TRABAJADOS,
     CLAVE_SUELDO_ARRASTRE_DESDE,
   ];
-  const valores = new Map(await Promise.all(claves.map(async (c) => [c, await getConfig(c)] as const)));
-  return construirConfigSueldoDiario((c) => valores.get(c));
+  const [valores, dias] = await Promise.all([
+    Promise.all(claves.map(async (c) => [c, await getConfig(c)] as const)).then((e) => new Map(e)),
+    bovedaDB.dias_trabajados.toArray(),
+  ]);
+  return construirConfigSueldoDiario((c) => valores.get(c), dias);
 }
 
 /**

@@ -20,6 +20,7 @@ import {
   saldosDelCalendario,
   sueldoDiarioEnMes,
   arrastreSueldo,
+  saldoSueldo,
   suscripcionesEnMes,
   tarjetasEnMes,
   totalesDelMes,
@@ -1032,11 +1033,12 @@ describe("sueldo cobrado a medias y sueldoDeHoy", () => {
   });
 
   test("sueldoDeHoy: previsto, cobrado y falta", () => {
-    assert.deepEqual(sueldoDeHoy(datos({ sueldoDiario: cfg }), [], hoy), { previsto: 40000, cobrado: 0, arrastre: 0, falta: 40000 });
+    assert.deepEqual(sueldoDeHoy(datos({ sueldoDiario: cfg }), [], hoy), { previsto: 40000, cobrado: 0, arrastre: 0, saldo: 0, falta: 40000 });
     assert.deepEqual(sueldoDeHoy(datos({ sueldoDiario: cfg }), [cobro(15000)], hoy), {
       previsto: 40000,
       cobrado: 15000,
       arrastre: 0,
+      saldo: 0,
       falta: 25000,
     });
   });
@@ -1046,7 +1048,7 @@ describe("sueldo cobrado a medias y sueldoDeHoy", () => {
       [cobro(50000), cobro(40000, { fecha: new Date(2026, 11, 3, 10).toISOString() })],
       hoy,
     );
-    assert.deepEqual(r, { previsto: 40000, cobrado: 50000, arrastre: 0, falta: 0 });
+    assert.deepEqual(r, { previsto: 40000, cobrado: 50000, arrastre: 0, saldo: 0, falta: 0 });
   });
   test("sueldoDeHoy: un día sin sueldo previsto (domingo apagado, día libre) da 0", () => {
     const sinDomingos = { ...cfg, domingos: false };
@@ -1142,5 +1144,58 @@ describe("arrastre del sueldo diario (dos turnos de 20.000, lo cobrado de más o
       { previsto: r.previsto, cobrado: r.cobrado, arrastre: r.arrastre, falta: r.falta, montoTurno: r.montoTurno },
       { previsto: 40000, cobrado: 10000, arrastre: -20000, falta: 10000, montoTurno: 20000 },
     );
+  });
+});
+
+describe("sueldo diario sincronizado con la Cuenta sueldo (días marcados) y saldo a favor / en contra", () => {
+  const cfg = (extra: Partial<ConfigSueldoDiario> = {}): ConfigSueldoDiario => ({
+    monto: 40000,
+    montoTurno: 20000,
+    domingos: true,
+    diasLibres: [],
+    feriados: [],
+    feriadosTrabajados: [],
+    arrastreDesde: "2026-12-10",
+    ...extra,
+  });
+  const hoy = (d: number) => new Date(2026, 11, d, 12);
+  const del = (c: ConfigSueldoDiario, h: number, f: string, cobrados: Record<string, number> = {}) =>
+    sueldoDiarioEnMes(c, dic, hoy(h), cobrados).find((o) => o.fecha === f);
+
+  test("un medio turno marcado hoy corresponde la mitad", () => {
+    const c = cfg({ diasMarcados: { "2026-12-10": 20000 } });
+    assert.equal(del(c, 10, "2026-12-10")!.monto, 20000);
+  });
+
+  test("medio turno marcado en un día futuro: el calendario prevé sólo 20.000", () => {
+    const c = cfg({ diasMarcados: { "2026-12-15": 20000 } });
+    assert.equal(del(c, 10, "2026-12-15")!.monto, 20000);
+    assert.equal(del(c, 10, "2026-12-16")!.monto, 40000);
+  });
+
+  test("lo marcado manda sobre libre, domingo apagado y feriado", () => {
+    const c = cfg({ domingos: false, diasLibres: ["2026-12-14"], feriados: ["2026-12-08"], diasMarcados: { "2026-12-13": 40000, "2026-12-14": 20000 } });
+    assert.equal(del(c, 10, "2026-12-13")!.monto, 40000); // domingo marcado completo
+    assert.equal(del(c, 10, "2026-12-14")!.monto, 20000); // día libre marcado medio
+  });
+
+  test("sin arrastre también respeta el medio turno marcado", () => {
+    const c = cfg({ arrastreDesde: undefined, diasMarcados: { "2026-12-15": 20000 } });
+    assert.equal(del(c, 10, "2026-12-15")!.monto, 20000);
+  });
+
+  test("lo devengado de días pasados usa el medio turno: trabajó 20.000 el 10 y cobró 40.000 → en contra 20.000", () => {
+    const c = cfg({ diasMarcados: { "2026-12-10": 20000 } });
+    assert.equal(arrastreSueldo(c, hoy(11), { "2026-12-10": 40000 }), -20000);
+    assert.equal(del(c, 11, "2026-12-11", { "2026-12-10": 40000 })!.monto, 20000);
+  });
+
+  test("saldoSueldo cuenta hoy: a favor (+) si te deben, en contra (−) si cobraste de más", () => {
+    const c = cfg();
+    assert.equal(saldoSueldo(c, hoy(10), {}), 40000); // trabajaste hoy y no cobraste nada: te deben
+    assert.equal(saldoSueldo(c, hoy(10), { "2026-12-10": 40000 }), 0);
+    assert.equal(saldoSueldo(c, hoy(10), { "2026-12-10": 60000 }), -20000);
+    assert.equal(saldoSueldo(c, hoy(11), { "2026-12-10": 30000, "2026-12-11": 40000 }), 10000);
+    assert.equal(saldoSueldo({ ...c, arrastreDesde: undefined }, hoy(10), {}), 0);
   });
 });

@@ -173,7 +173,8 @@ function arrastreSueldo(config, hoy, cobrados) {
   const desde = config.arrastreDesde ?? "";
   const hasta = hoyIso(hoy);
   const inicio = partesFecha(desde);
-  if (!inicio || !(config.monto > 0) || desde >= hasta) return 0;
+  if (!inicio || !(config.monto > 0) || desde > hasta) return 0;
+  if (desde === hasta) return Math.round((config.ajuste ?? 0) * 100) / 100;
   let devengado = 0;
   for (let i = 0; i < 3650; i++) {
     const f2 = fechaDe(new Date(inicio.y, inicio.m0, inicio.d + i));

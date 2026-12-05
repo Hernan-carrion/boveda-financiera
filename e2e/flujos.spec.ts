@@ -119,4 +119,17 @@ test.describe("flujos críticos", () => {
     await expect(page.getByText(/Sueldo acreditado a Mercado Pago/)).toBeVisible();
     await expect(page.getByText(/cobrados 1 de 2/)).toBeVisible();
   });
+
+  test("ajustar el saldo de Mercado Pago desde el calendario cambia dashboard y proyección", async ({ page }) => {
+    await page.goto("/calendario");
+    const fila = page.locator("div", { hasText: /^Mercado Pago/ }).filter({ has: page.getByRole("button", { name: "Ajustar saldo" }) }).last();
+    await fila.getByRole("button", { name: "Ajustar saldo" }).click();
+    await page.getByLabel("Saldo real de Mercado Pago").fill("101800");
+    await page.getByRole("button", { name: "Guardar" }).click();
+    await expect(page.getByText(/101.800/).first()).toBeVisible();
+    await expect(page.getByText(/Hoy tenés .*101.800/)).toBeVisible();
+
+    await page.goto("/");
+    await expect(page.getByText(/101.800/).first()).toBeVisible();
+  });
 });

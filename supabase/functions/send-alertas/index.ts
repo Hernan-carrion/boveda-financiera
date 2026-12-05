@@ -26,6 +26,21 @@ function monthKey(d = /* @__PURE__ */ new Date()) {
   return { year: d.getFullYear(), month: d.getMonth() };
 }
 
+// lib/reintegroTarjeta.ts
+var redondear = (n) => Math.round(n * 100) / 100;
+function suscripcionesDescontables(suscripciones) {
+  return suscripciones.filter(
+    (s) => s.activa && !s.eliminado && s.descuenta_de_tarjeta === true
+  );
+}
+function descuentoMensualPorMoneda(descontables) {
+  const out = {};
+  for (const s of descontables) {
+    out[s.moneda] = redondear((out[s.moneda] ?? 0) + Math.abs(s.monto));
+  }
+  return out;
+}
+
 // lib/previsiones.ts
 var pad = (n) => String(n).padStart(2, "0");
 var fechaIso = (year, mes0, dia) => `${year}-${pad(mes0 + 1)}-${pad(dia)}`;
@@ -119,28 +134,37 @@ function suscripcionesEnMes(suscripciones, key, hoy = /* @__PURE__ */ new Date()
   }
   return ordenar(out);
 }
-function tarjetasEnMes(tarjetas, deudas, key) {
+function tarjetasEnMes(tarjetas, deudas, key, suscripciones = []) {
   const periodo = periodoDe(key);
-  const out = [];
+  const descuento = descuentoMensualPorMoneda(suscripcionesDescontables(suscripciones));
+  const porMoneda = /* @__PURE__ */ new Map();
   for (const t of tarjetas) {
     if (t.id == null) continue;
     const deuda = deudas.find((d) => d.tarjeta_id === t.id && d.periodo === periodo);
     if (!deuda || !(deuda.monto_total > 0)) continue;
-    const pendiente = Math.max(0, deuda.monto_total - deuda.monto_pagado);
-    const fecha = fechaIso(
-      key.year,
-      key.month,
-      Math.min(Math.max(1, t.dia_vencimiento), diasEnMes(key.year, key.month))
-    );
+    const dia = Math.min(Math.max(1, t.dia_vencimiento), diasEnMes(key.year, key.month));
+    const acc = porMoneda.get(t.moneda) ?? { total: 0, pendiente: 0, dia };
+    acc.total += deuda.monto_total;
+    acc.pendiente += Math.max(0, deuda.monto_total - deuda.monto_pagado);
+    acc.dia = Math.min(acc.dia, dia);
+    porMoneda.set(t.moneda, acc);
+  }
+  const out = [];
+  for (const [moneda, acc] of porMoneda) {
+    const rest = descuento[moneda] ?? 0;
+    const cumplida = acc.pendiente < 5e-3;
+    const monto = Math.round(((cumplida ? acc.total : acc.pendiente) - rest) * 100) / 100;
+    if (monto <= 0) continue;
+    const fecha = fechaIso(key.year, key.month, acc.dia);
     out.push({
-      clave: `t${t.id}-${fecha}`,
+      clave: `t-${moneda}-${fecha}`,
       fecha,
       tipo: "gasto",
-      titulo: `Resumen ${t.nombre}`,
-      monto: pendiente > 0 ? pendiente : deuda.monto_total,
-      moneda: t.moneda,
+      titulo: "Pago de tarjetas",
+      monto,
+      moneda,
       origen: "tarjeta",
-      cumplida: pendiente === 0,
+      cumplida,
       repite: false
     });
   }
@@ -270,7 +294,7 @@ function ocurrenciasDelMes(datos, key, hoy = /* @__PURE__ */ new Date()) {
   return ordenar([
     ...manuales,
     ...suscripcionesEnMes(datos.suscripciones, key, hoy),
-    ...tarjetasEnMes(datos.tarjetas, datos.deudas, key),
+    ...tarjetasEnMes(datos.tarjetas, datos.deudas, key, datos.suscripciones),
     ...feriadosEnMes(datos.feriados ?? {}, key, hoy),
     ...sueldoAutomatico
   ]);

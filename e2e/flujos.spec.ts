@@ -158,4 +158,42 @@ test.describe("flujos críticos", () => {
 
     await expect(page.getByText(/Estimado de hoy: .*110.350/)).toBeVisible();
   });
+
+  test("tarjetas: un solo pago con el total neto de las suscripciones y detalle por tarjeta", async ({ page }) => {
+    await page.clock.install({ time: new Date("2026-12-10T15:00:00") });
+
+    // Una suscripción que se descuenta de la tarjeta.
+    await page.goto("/suscripciones");
+    await page.getByLabel("Descripción", { exact: true }).fill("Netflix");
+    await page.getByLabel("Monto", { exact: true }).fill("6000");
+    await page.getByLabel(/Se descuenta de la tarjeta/).check();
+    await page.getByRole("button", { name: "Crear" }).click();
+
+    // Dos tarjetas con su resumen de diciembre.
+    await page.goto("/tarjetas");
+    for (const [nombre, monto] of [["Naranja", "50000"], ["Master", "30000"]] as const) {
+      await page.getByPlaceholder("Visa Galicia").fill(nombre);
+      await page.locator("form", { has: page.getByPlaceholder("Visa Galicia") }).getByRole("button", { name: "Agregar" }).click();
+      await expect(page.getByText("Tarjeta agregada ✓")).toBeVisible();
+      const compra = page.locator("form", { has: page.getByPlaceholder("Heladera, viaje, insumos…") });
+      await compra.locator("select").first().selectOption({ label: nombre });
+      await compra.getByPlaceholder("Heladera, viaje, insumos…").fill("Compra " + nombre);
+      await compra.getByLabel("Monto total").fill(monto);
+      await compra.getByLabel("Cantidad de cuotas").fill("1");
+      await compra.getByLabel("Período de la 1ª cuota").fill("2026-12");
+      await compra.getByRole("button", { name: "Registrar" }).click();
+    }
+
+    const bloque = page.locator("section", { hasText: "Pago único de tarjetas" });
+    await expect(bloque.getByText("Naranja: $ 50.000")).toBeVisible();
+    await expect(bloque.getByText("Master: $ 30.000")).toBeVisible();
+    await expect(bloque.getByText(/Total tarjetas .{1,3}80.000.{0,4} . suscripciones .{1,3}6.000/)).toBeVisible();
+
+    await bloque.getByLabel("Pagar 2026-12 desde").selectOption({ label: "Mercado Pago" });
+    await bloque.getByRole("button", { name: /Pagar .{1,3}74.000/ }).click();
+    await expect(page.getByText(/Pago único registrado/)).toBeVisible();
+
+    await page.goto("/movimientos");
+    await expect(page.getByText(/Pago tarjetas 2026-12/)).toHaveCount(1);
+  });
 });

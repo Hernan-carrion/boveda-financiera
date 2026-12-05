@@ -1,6 +1,7 @@
 import { monthKey, type MonthKey } from "./historical";
 import { CATEGORIA_CAMBIO_DIVISA } from "./categorizer";
 import type { Feriado } from "./feriados";
+import { descuentoMensualPorMoneda, suscripcionesDescontables } from "./reintegroTarjeta";
 import type {
   Cuenta,
   DeudaTarjeta,
@@ -237,37 +238,50 @@ export function suscripcionesEnMes(
 }
 
 /**
- * Resúmenes de tarjeta: el período "yyyy-MM" de una deuda se paga en ESE mes,
- * el día de vencimiento de la tarjeta (un 31 pasa al último día del mes). Si
- * ya se pagó entero queda como cumplido; si no, vale lo que falta pagar.
+ * Pago de las tarjetas del período "yyyy-MM": un solo gasto por moneda, que junta
+ * los resúmenes de todas las tarjetas y le resta las suscripciones que se
+ * descuentan de la tarjeta (esas se cobran aparte, en su propia fecha, así que
+ * no se cuentan dos veces). Cae en el vencimiento más cercano de las tarjetas
+ * del período (un 31 pasa al último día del mes). Si ya se pagó todo queda
+ * como cumplido; si no, vale lo que falta pagar.
  */
 export function tarjetasEnMes(
   tarjetas: Tarjeta[],
   deudas: DeudaTarjeta[],
   key: MonthKey,
+  suscripciones: Suscripcion[] = [],
 ): Ocurrencia[] {
   const periodo = periodoDe(key);
-  const out: Ocurrencia[] = [];
+  const descuento = descuentoMensualPorMoneda(suscripcionesDescontables(suscripciones));
+  const porMoneda = new Map<Moneda, { total: number; pendiente: number; dia: number }>();
   for (const t of tarjetas) {
     if (t.id == null) continue;
     const deuda = deudas.find((d) => d.tarjeta_id === t.id && d.periodo === periodo);
     if (!deuda || !(deuda.monto_total > 0)) continue;
+    const dia = Math.min(Math.max(1, t.dia_vencimiento), diasEnMes(key.year, key.month));
+    const acc = porMoneda.get(t.moneda) ?? { total: 0, pendiente: 0, dia };
+    acc.total += deuda.monto_total;
+    acc.pendiente += Math.max(0, deuda.monto_total - deuda.monto_pagado);
+    acc.dia = Math.min(acc.dia, dia);
+    porMoneda.set(t.moneda, acc);
+  }
 
-    const pendiente = Math.max(0, deuda.monto_total - deuda.monto_pagado);
-    const fecha = fechaIso(
-      key.year,
-      key.month,
-      Math.min(Math.max(1, t.dia_vencimiento), diasEnMes(key.year, key.month)),
-    );
+  const out: Ocurrencia[] = [];
+  for (const [moneda, acc] of porMoneda) {
+    const rest = descuento[moneda] ?? 0;
+    const cumplida = acc.pendiente < 0.005;
+    const monto = Math.round(((cumplida ? acc.total : acc.pendiente) - rest) * 100) / 100;
+    if (monto <= 0) continue; // las suscripciones cubren todo el resumen: no hay nada que transferir
+    const fecha = fechaIso(key.year, key.month, acc.dia);
     out.push({
-      clave: `t${t.id}-${fecha}`,
+      clave: `t-${moneda}-${fecha}`,
       fecha,
       tipo: "gasto",
-      titulo: `Resumen ${t.nombre}`,
-      monto: pendiente > 0 ? pendiente : deuda.monto_total,
-      moneda: t.moneda,
+      titulo: "Pago de tarjetas",
+      monto,
+      moneda,
       origen: "tarjeta",
-      cumplida: pendiente === 0,
+      cumplida,
       repite: false,
     });
   }
@@ -537,7 +551,7 @@ export function ocurrenciasDelMes(
   return ordenar([
     ...manuales,
     ...suscripcionesEnMes(datos.suscripciones, key, hoy),
-    ...tarjetasEnMes(datos.tarjetas, datos.deudas, key),
+    ...tarjetasEnMes(datos.tarjetas, datos.deudas, key, datos.suscripciones),
     ...feriadosEnMes(datos.feriados ?? {}, key, hoy),
     ...sueldoAutomatico,
   ]);

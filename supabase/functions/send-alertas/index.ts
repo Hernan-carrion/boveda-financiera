@@ -161,6 +161,11 @@ function diaCobraSueldo(config, fecha) {
   if (config.feriados.includes(fecha) && !config.feriadosTrabajados.includes(fecha)) return false;
   return true;
 }
+function montoDelDia(config, fecha) {
+  const marcado = config.diasMarcados?.[fecha];
+  if (marcado !== void 0) return marcado;
+  return diaCobraSueldo(config, fecha) ? config.monto : 0;
+}
 var fechaDe = (d) => fechaIso(d.getFullYear(), d.getMonth(), d.getDate());
 var hoyIso = fechaDe;
 function arrastreSueldo(config, hoy, cobrados) {
@@ -172,7 +177,7 @@ function arrastreSueldo(config, hoy, cobrados) {
   for (let i = 0; i < 3650; i++) {
     const f2 = fechaDe(new Date(inicio.y, inicio.m0, inicio.d + i));
     if (f2 >= hasta) break;
-    if (diaCobraSueldo(config, f2)) devengado += config.monto;
+    devengado += montoDelDia(config, f2);
   }
   let cobrado = 0;
   for (const [f2, m] of Object.entries(cobrados)) if (f2 >= desde && f2 < hasta) cobrado += m;
@@ -186,7 +191,7 @@ function arrastresDesdeHoy(config, hasta, hoy, cobrados) {
     const f2 = fechaDe(new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate() + i));
     if (f2 > hasta) break;
     out.set(f2, c);
-    const base = diaCobraSueldo(config, f2) ? config.monto : 0;
+    const base = montoDelDia(config, f2);
     c = Math.min(0, c + base - (f2 === h ? cobrados[f2] ?? 0 : 0));
   }
   return out;
@@ -201,11 +206,13 @@ function sueldoDiarioEnMes(config, key, hoy = /* @__PURE__ */ new Date(), cobrad
   const out = [];
   for (let dia = 1; dia <= diasEnMes(key.year, key.month); dia++) {
     const fecha = fechaIso(key.year, key.month, dia);
-    const trabaja = diaConSueldoAutomatico(fecha, config.domingos, hoy) && !libres.has(fecha) && !(feriados.has(fecha) && !trabajados.has(fecha));
+    const marcado = config.diasMarcados?.[fecha];
+    const trabaja = marcado !== void 0 ? fecha >= fechaIso(hoy.getFullYear(), hoy.getMonth(), 1) : diaConSueldoAutomatico(fecha, config.domingos, hoy) && !libres.has(fecha) && !(feriados.has(fecha) && !trabajados.has(fecha));
+    const base = marcado ?? config.monto;
     if (arrastre && fecha >= desdeHoy) {
       const debe = Math.max(
         0,
-        (trabaja ? config.monto : 0) + (arrastre.get(fecha) ?? 0) - (fecha === desdeHoy ? cobrados[fecha] ?? 0 : 0)
+        (trabaja ? base : 0) + (arrastre.get(fecha) ?? 0) - (fecha === desdeHoy ? cobrados[fecha] ?? 0 : 0)
       );
       if (debe <= 0 && !trabaja) continue;
       out.push({
@@ -213,7 +220,7 @@ function sueldoDiarioEnMes(config, key, hoy = /* @__PURE__ */ new Date(), cobrad
         fecha,
         tipo: "ingreso",
         titulo: TITULO_SUELDO,
-        monto: debe > 0 ? debe : config.monto,
+        monto: debe > 0 ? debe : base,
         moneda: "ARS",
         origen: "sueldo_diario",
         cumplida: debe <= 0,
@@ -223,13 +230,13 @@ function sueldoDiarioEnMes(config, key, hoy = /* @__PURE__ */ new Date(), cobrad
     }
     if (!trabaja) continue;
     const cobrado = cobrados[fecha] ?? 0;
-    const falta = config.monto - cobrado;
+    const falta = base - cobrado;
     out.push({
       clave: `sd-${fecha}`,
       fecha,
       tipo: "ingreso",
       titulo: TITULO_SUELDO,
-      monto: falta > 0 && cobrado > 0 ? falta : config.monto,
+      monto: falta > 0 && cobrado > 0 ? falta : base,
       moneda: "ARS",
       origen: "sueldo_diario",
       cumplida: fecha < desdeHoy || falta <= 0,
@@ -454,7 +461,14 @@ function leerListaFechas(raw) {
     return [];
   }
 }
-function construirConfigSueldoDiario(leer) {
+function diasMarcadosDe(filas) {
+  const out = {};
+  for (const f2 of filas) {
+    if ((f2.turno === "medio" || f2.turno === "completo") && f2.monto > 0 && esFechaValida(f2.fecha)) out[f2.fecha] = f2.monto;
+  }
+  return out;
+}
+function construirConfigSueldoDiario(leer, diasTrabajados = []) {
   const tarifas = tarifasTurnoDe(leer(CLAVE_TARIFA_MEDIO_TURNO), leer(CLAVE_TARIFA_TURNO_COMPLETO));
   const arrastre = leer(CLAVE_SUELDO_ARRASTRE_DESDE);
   return {
@@ -464,7 +478,8 @@ function construirConfigSueldoDiario(leer) {
     feriados: Object.keys(FERIADOS),
     feriadosTrabajados: leerListaFechas(leer(CLAVE_SUELDO_FERIADOS_TRABAJADOS)),
     montoTurno: tarifas.medio,
-    arrastreDesde: arrastre && esFechaValida(arrastre) ? arrastre : void 0
+    arrastreDesde: arrastre && esFechaValida(arrastre) ? arrastre : void 0,
+    diasMarcados: diasMarcadosDe(diasTrabajados)
   };
 }
 function inicioCobrosSueldo(config, hoy = /* @__PURE__ */ new Date()) {
@@ -504,7 +519,7 @@ function armarContexto(filas, ahoraMs) {
     suscripciones: filas.suscripciones.map(sinNulos),
     tarjetas: filas.tarjetas.map(sinNulos),
     deudas: filas.deudas_tarjetas.map(sinNulos),
-    sueldoDiario: construirConfigSueldoDiario(leer),
+    sueldoDiario: construirConfigSueldoDiario(leer, filas.dias_trabajados.map(sinNulos)),
     feriados: FERIADOS,
     sueldoCobradoPorDia: sueldoCobradoPorDia(transacciones)
   };
@@ -572,7 +587,8 @@ Deno.serve(async (req) => {
       previsiones: await leer("previsiones"),
       suscripciones: await leer("suscripciones"),
       tarjetas: await leer("tarjetas"),
-      deudas_tarjetas: await leer("deudas_tarjetas")
+      deudas_tarjetas: await leer("deudas_tarjetas"),
+      dias_trabajados: await leer("dias_trabajados")
     };
     const contexto = armarContexto(filas, ahora);
     const aviso = tipo === "alerta" ? avisoSaldoEnRiesgo(contexto) : avisoCierreDelDia(contexto);

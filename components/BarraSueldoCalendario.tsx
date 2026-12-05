@@ -5,6 +5,7 @@ import type { ResumenSueldos } from "@/lib/previsiones";
 import { cn, formatMonedaCompact } from "@/lib/utils";
 import { inputCls } from "@/components/ui";
 import Interruptor from "@/components/Interruptor";
+import SaldoSueldo from "@/components/SaldoSueldo";
 
 /**
  * Barra sobre el calendario para marcar a mano los días de cobro de sueldo.
@@ -21,6 +22,7 @@ export default function BarraSueldoCalendario({
   onDomingos,
   resumen,
   saldoEstimado,
+  saldoSueldo,
   etiquetaMes,
 }: {
   activo: boolean;
@@ -36,6 +38,8 @@ export default function BarraSueldoCalendario({
   resumen?: ResumenSueldos;
   /** Saldo en pesos a fin del mes que se ve, con todo lo previsto (undefined en meses pasados). */
   saldoEstimado?: number;
+  /** Saldo del sueldo contando hoy (+ a favor, − en contra); undefined si no se lleva la cuenta. */
+  saldoSueldo?: number;
   etiquetaMes: string;
 }) {
   const valorCampo = monto !== "" ? monto : montoConfigurado > 0 ? String(montoConfigurado) : "";
@@ -111,6 +115,7 @@ export default function BarraSueldoCalendario({
             <>Sin sueldo por día configurado.</>
           )}
         </p>
+        {saldoSueldo != null && <SaldoSueldo saldo={saldoSueldo} />}
         {saldoEstimado != null && (
           <p>
             Saldo estimado a fin de mes:{" "}

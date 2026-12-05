@@ -50,8 +50,25 @@ export function leerListaFechas(raw: string | undefined): string[] {
   }
 }
 
-/** `leer(clave)` devuelve el valor guardado en `configuracion` (o undefined). */
-export function construirConfigSueldoDiario(leer: (clave: string) => string | undefined): ConfigSueldoDiario {
+/** Días marcados como medio turno o turno completo en la Cuenta sueldo: fecha → monto de ese día. */
+export function diasMarcadosDe(
+  filas: readonly { fecha: string; turno: string; monto: number }[],
+): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const f of filas) {
+    if ((f.turno === "medio" || f.turno === "completo") && f.monto > 0 && esFechaValida(f.fecha)) out[f.fecha] = f.monto;
+  }
+  return out;
+}
+
+/**
+ * `leer(clave)` devuelve el valor guardado en `configuracion` (o undefined);
+ * `diasTrabajados` son las filas de la Cuenta sueldo (opcional).
+ */
+export function construirConfigSueldoDiario(
+  leer: (clave: string) => string | undefined,
+  diasTrabajados: readonly { fecha: string; turno: string; monto: number }[] = [],
+): ConfigSueldoDiario {
   const tarifas = tarifasTurnoDe(leer(CLAVE_TARIFA_MEDIO_TURNO), leer(CLAVE_TARIFA_TURNO_COMPLETO));
   const arrastre = leer(CLAVE_SUELDO_ARRASTRE_DESDE);
   return {
@@ -62,6 +79,7 @@ export function construirConfigSueldoDiario(leer: (clave: string) => string | un
     feriadosTrabajados: leerListaFechas(leer(CLAVE_SUELDO_FERIADOS_TRABAJADOS)),
     montoTurno: tarifas.medio,
     arrastreDesde: arrastre && esFechaValida(arrastre) ? arrastre : undefined,
+    diasMarcados: diasMarcadosDe(diasTrabajados),
   };
 }
 

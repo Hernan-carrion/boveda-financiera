@@ -2,6 +2,7 @@ import "./test-support/entorno";
 import { beforeEach, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { bovedaDB } from "./db";
+import { marcarDiaTrabajado } from "./actions";
 import { setTarifaTurnoCompleto } from "./config";
 import {
   alternarDiaSinSueldo,
@@ -178,5 +179,22 @@ describe("arrastre del sueldo (configuración)", () => {
       inicioCobrosSueldo({ ...base, arrastreDesde: "2026-12-20" }, hoyDia),
       new Date(2026, 11, 11).toISOString(),
     );
+  });
+});
+
+describe("días marcados en la Cuenta sueldo llegan a la config del calendario", () => {
+  test("medio y completo entran con su monto; sin marcar y lo desmarcado no", async () => {
+    await marcarDiaTrabajado("2026-12-10", "medio");
+    await marcarDiaTrabajado("2026-12-11", "completo");
+    await marcarDiaTrabajado("2026-12-12", "completo");
+    await marcarDiaTrabajado("2026-12-12", "ninguno");
+    const c = await getSueldoDiarioConfig();
+    assert.deepEqual(c.diasMarcados, { "2026-12-10": 20000, "2026-12-11": 40000 });
+  });
+
+  test("el monto queda congelado aunque después cambie la tarifa", async () => {
+    await marcarDiaTrabajado("2026-12-10", "completo");
+    await setTarifaTurnoCompleto(99000);
+    assert.equal((await getSueldoDiarioConfig()).diasMarcados?.["2026-12-10"], 40000);
   });
 });

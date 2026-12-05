@@ -20,6 +20,7 @@ import { exportarJSON, importarJSON } from "@/lib/backup";
 import { pushToCloud, pullFromCloud } from "@/lib/syncService";
 import { supabaseEnabled } from "@/lib/supabase";
 import CuentaNube from "@/components/CuentaNube";
+import SeguridadSection from "@/components/SeguridadSection";
 import { activarPush, desactivarPush, estadoPush, pushSupported, type EstadoPush } from "@/lib/push";
 import {
   getCotizacionUSD,
@@ -143,6 +144,8 @@ export default function ConfiguracionPage() {
           {msg && <p className="text-xs text-zinc-400">{msg}</p>}
         </Card>
       </section>
+
+      <SeguridadSection />
 
       <CloudSyncSection />
 

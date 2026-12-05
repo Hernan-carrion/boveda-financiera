@@ -10,6 +10,7 @@ import {
 import { startAutoSync, pullFromCloud, pushConCola } from "@/lib/syncService";
 import { supabaseEnabled } from "@/lib/supabase";
 import { formatMoneda } from "@/lib/utils";
+import { respaldarSiCorresponde } from "@/lib/backupAuto";
 
 /**
  * Inicialización de la app en el cliente:
@@ -91,6 +92,12 @@ export default function AppInit() {
         }
       } catch {
         /* no bloquea la carga de la app */
+      }
+
+      try {
+        await respaldarSiCorresponde();
+      } catch {
+        /* un respaldo que falla no tiene que frenar la app */
       }
 
       if (supabaseEnabled) {

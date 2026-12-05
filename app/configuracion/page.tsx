@@ -16,6 +16,9 @@ import {
 } from "lucide-react";
 import { bovedaDB, type Moneda, type TipoCuenta } from "@/lib/db";
 import { reiniciarMovimientos } from "@/lib/actions";
+import { ajustarSaldoCuenta, ajustesDelMes } from "@/lib/arqueo";
+import { periodoActual } from "@/lib/utils";
+import { toast } from "sonner";
 import { exportarJSON, importarJSON } from "@/lib/backup";
 import { pushToCloud, pullFromCloud } from "@/lib/syncService";
 import { supabaseEnabled } from "@/lib/supabase";
@@ -36,6 +39,8 @@ import { Card, SectionTitle, Field, inputCls, btnCls, btnGhostCls, PageHeader, i
 
 export default function ConfiguracionPage() {
   const cuentas = useLiveQuery(() => bovedaDB.cuentas.orderBy("nombre").toArray(), []);
+  const movimientos = useLiveQuery(() => bovedaDB.transacciones.toArray(), []);
+  const ajustes = ajustesDelMes(movimientos ?? [], periodoActual());
   const fileRef = useRef<HTMLInputElement>(null);
   const [msg, setMsg] = useState<string | null>(null);
 
@@ -153,6 +158,17 @@ export default function ConfiguracionPage() {
 
       <section>
         <SectionTitle>Cuentas</SectionTitle>
+        <p className="mb-3 text-xs text-subtle">
+          Si el saldo real no coincide con el de la app, ponelo acá: la diferencia queda anotada como
+          un movimiento de hoy (gasto o ingreso sin registrar) y los días anteriores no se tocan.
+        </p>
+        {ajustes.cantidad > 0 && (
+          <p className="mb-3 text-xs text-zinc-400">
+            Este mes ajustaste {ajustes.cantidad} {ajustes.cantidad === 1 ? "vez" : "veces"}:{" "}
+            {formatMoneda(ajustes.gastosSinRegistrar, "ARS")} de gastos y{" "}
+            {formatMoneda(ajustes.ingresosSinRegistrar, "ARS")} de ingresos sin registrar.
+          </p>
+        )}
         <div className="flex flex-col gap-3">
           {(cuentas ?? []).map((c) => (
             <AjusteSaldoRow
@@ -549,7 +565,15 @@ function AjusteSaldoRow({
   async function guardar(e: React.FormEvent) {
     e.preventDefault();
     if (cuenta.id == null) return;
-    await bovedaDB.cuentas.update(cuenta.id, { saldo: Number(valor) || 0 });
+    try {
+      const r = await ajustarSaldoCuenta(cuenta.id, Number(valor));
+      if (r.diferencia === 0) toast.info("El saldo ya coincidía: no hizo falta ajustar nada.");
+      else if (r.diferencia < 0)
+        toast.success(`Ajustado. Faltaba registrar ${formatMoneda(-r.diferencia, r.moneda)} de gastos.`);
+      else toast.success(`Ajustado. Faltaba registrar ${formatMoneda(r.diferencia, r.moneda)} de ingresos.`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "No se pudo ajustar el saldo.");
+    }
   }
 
   return (

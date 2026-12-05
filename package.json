@@ -9,7 +9,8 @@
     "start": "next start",
     "lint": "eslint",
     "test": "node --import tsx --no-warnings --test \"lib/**/*.test.ts\"",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "build:alertas": "node scripts/build-alertas.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.116.0",

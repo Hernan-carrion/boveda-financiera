@@ -551,19 +551,21 @@ export const CLAVE_COTIZACION_AUTO = "cotizacion_auto";
 export const CLAVE_COTIZACION_ACTUALIZADA = "cotizacion_actualizada";
 /** Clave en `configuracion` para el monto de sueldo precargado del botón "Cobrar sueldo". */
 export const CLAVE_MONTO_SUELDO = "monto_sueldo";
-/** Claves en `configuracion` para las tarifas por día de la cuenta sueldo. */
-export const CLAVE_TARIFA_MEDIO_TURNO = "tarifa_medio_turno";
-export const CLAVE_TARIFA_TURNO_COMPLETO = "tarifa_turno_completo";
 /**
- * Claves en `configuracion` del sueldo diario automático del calendario:
- * "1"/"0" si los domingos cuentan, y un JSON con los días ("yyyy-MM-dd") sin sueldo.
+ * Tarifas por día de la cuenta sueldo y sueldo diario automático del calendario
+ * (domingos, días libres, feriados trabajados, arrastre) y avisos push: sus
+ * claves están en `clavesConfig.ts` porque también las lee el servidor.
  */
-export const CLAVE_SUELDO_DOMINGOS = "sueldo_diario_domingos";
-/** Desde qué día ("yyyy-MM-dd") se arrastra la diferencia entre lo que corresponde cobrar y lo cobrado. Vacío = apagado. */
-export const CLAVE_SUELDO_ARRASTRE_DESDE = "sueldo_diario_arrastre_desde";
-export const CLAVE_SUELDO_DIAS_LIBRES = "sueldo_diario_dias_libres";
-/** JSON con los feriados ("yyyy-MM-dd") en los que sí se trabaja. */
-export const CLAVE_SUELDO_FERIADOS_TRABAJADOS = "sueldo_diario_feriados_trabajados";
+export {
+  CLAVE_TARIFA_MEDIO_TURNO,
+  CLAVE_TARIFA_TURNO_COMPLETO,
+  CLAVE_SUELDO_DOMINGOS,
+  CLAVE_SUELDO_ARRASTRE_DESDE,
+  CLAVE_SUELDO_DIAS_LIBRES,
+  CLAVE_SUELDO_FERIADOS_TRABAJADOS,
+  CLAVE_PUSH_ALERTA_SALDO,
+  CLAVE_PUSH_CIERRE_DIA,
+} from "./clavesConfig";
 
 /**
  * Las filas iniciales llevan un timestamp "de época" a propósito: son valores

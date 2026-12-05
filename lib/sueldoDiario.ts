@@ -1,59 +1,36 @@
-import { getConfig, getTarifasTurno, setConfig } from "./config";
+import { getConfig, setConfig } from "./config";
 import {
   bovedaDB,
   CLAVE_SUELDO_ARRASTRE_DESDE,
   CLAVE_SUELDO_DIAS_LIBRES,
   CLAVE_SUELDO_DOMINGOS,
   CLAVE_SUELDO_FERIADOS_TRABAJADOS,
+  CLAVE_TARIFA_MEDIO_TURNO,
+  CLAVE_TARIFA_TURNO_COMPLETO,
 } from "./db";
 import { FERIADOS } from "./feriados";
 import { fechaIso, type ConfigSueldoDiario } from "./previsiones";
+import { construirConfigSueldoDiario, esFechaValida, leerListaFechas } from "./sueldoDiarioConfig";
+
+export { inicioCobrosSueldo } from "./sueldoDiarioConfig";
 
 /**
  * Preferencias del sueldo diario automático del calendario. Viven en
  * `configuracion` (que ya se sincroniza), así que no hay tabla ni columna nueva.
  */
 
-const RE_FECHA = /^(\d{4})-(\d{2})-(\d{2})$/;
-
-/** ¿Es un "yyyy-MM-dd" que existe en el calendario? (descarta el 2026-13-40). */
-function esFechaValida(valor: unknown): valor is string {
-  if (typeof valor !== "string") return false;
-  const m = RE_FECHA.exec(valor);
-  if (!m) return false;
-  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
-  return fechaIso(d.getFullYear(), d.getMonth(), d.getDate()) === valor;
-}
-
-function leerDiasLibres(raw: string | undefined): string[] {
-  if (!raw) return [];
-  try {
-    const lista: unknown = JSON.parse(raw);
-    if (!Array.isArray(lista)) return [];
-    return [...new Set(lista.filter(esFechaValida))].sort();
-  } catch {
-    return [];
-  }
-}
-
 /** Monto por día (la tarifa de turno completo), domingos, días sin sueldo y feriados. */
 export async function getSueldoDiarioConfig(): Promise<ConfigSueldoDiario> {
-  const [tarifas, domingos, libres, trabajados, arrastre] = await Promise.all([
-    getTarifasTurno(),
-    getConfig(CLAVE_SUELDO_DOMINGOS),
-    getConfig(CLAVE_SUELDO_DIAS_LIBRES),
-    getConfig(CLAVE_SUELDO_FERIADOS_TRABAJADOS),
-    getConfig(CLAVE_SUELDO_ARRASTRE_DESDE),
-  ]);
-  return {
-    monto: tarifas.completo,
-    domingos: domingos !== "0",
-    diasLibres: leerDiasLibres(libres),
-    feriados: Object.keys(FERIADOS),
-    feriadosTrabajados: leerDiasLibres(trabajados),
-    montoTurno: tarifas.medio,
-    arrastreDesde: arrastre && esFechaValida(arrastre) ? arrastre : undefined,
-  };
+  const claves = [
+    CLAVE_TARIFA_MEDIO_TURNO,
+    CLAVE_TARIFA_TURNO_COMPLETO,
+    CLAVE_SUELDO_DOMINGOS,
+    CLAVE_SUELDO_DIAS_LIBRES,
+    CLAVE_SUELDO_FERIADOS_TRABAJADOS,
+    CLAVE_SUELDO_ARRASTRE_DESDE,
+  ];
+  const valores = new Map(await Promise.all(claves.map(async (c) => [c, await getConfig(c)] as const)));
+  return construirConfigSueldoDiario((c) => valores.get(c));
 }
 
 /**
@@ -68,13 +45,6 @@ export async function setArrastreSueldo(activo: boolean, desde: string = fechaDe
 function fechaDeHoy(): string {
   const h = new Date();
   return fechaIso(h.getFullYear(), h.getMonth(), h.getDate());
-}
-
-/** Desde cuándo hay que leer los cobros de sueldo: hoy, o el inicio del arrastre si es anterior. */
-export function inicioCobrosSueldo(config: ConfigSueldoDiario, hoy: Date = new Date()): string {
-  const inicioDelDia = new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate());
-  const a = config.arrastreDesde ? new Date(config.arrastreDesde + "T00:00:00") : null;
-  return (a && !Number.isNaN(a.getTime()) && a < inicioDelDia ? a : inicioDelDia).toISOString();
 }
 
 /** Si los domingos también suman sueldo (por defecto sí). */
@@ -102,7 +72,7 @@ export async function alternarDiaSinSueldo(
   const clave = esFeriado ? CLAVE_SUELDO_FERIADOS_TRABAJADOS : CLAVE_SUELDO_DIAS_LIBRES;
 
   return bovedaDB.transaction("rw", bovedaDB.configuracion, async () => {
-    const vigentes = leerDiasLibres(await getConfig(clave)).filter((f) => f >= desde);
+    const vigentes = leerListaFechas(await getConfig(clave)).filter((f) => f >= desde);
     const estaEnLista = vigentes.includes(fecha);
     const nuevos = estaEnLista ? vigentes.filter((f) => f !== fecha) : [...vigentes, fecha].sort();
     await setConfig(clave, JSON.stringify(nuevos));

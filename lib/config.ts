@@ -6,6 +6,7 @@ import {
   CLAVE_TARIFA_TURNO_COMPLETO,
   type Moneda,
 } from "./db";
+import { tarifasTurnoDe } from "./sueldoDiarioConfig";
 
 /**
  * Acceso a la tabla `configuracion` (pares clave/valor en IndexedDB).
@@ -69,8 +70,7 @@ export async function setMontoSueldo(valor: number): Promise<void> {
   await setConfig(CLAVE_MONTO_SUELDO, String(n));
 }
 
-export const TARIFA_MEDIO_TURNO_DEFAULT = 20000;
-export const TARIFA_TURNO_COMPLETO_DEFAULT = 40000;
+export { TARIFA_MEDIO_TURNO_DEFAULT, TARIFA_TURNO_COMPLETO_DEFAULT } from "./sueldoDiarioConfig";
 
 /** Tarifas por día de la "cuenta sueldo" de referencia. Nunca 0/NaN. */
 export async function getTarifasTurno(): Promise<{ medio: number; completo: number }> {
@@ -78,12 +78,7 @@ export async function getTarifasTurno(): Promise<{ medio: number; completo: numb
     getConfig(CLAVE_TARIFA_MEDIO_TURNO),
     getConfig(CLAVE_TARIFA_TURNO_COMPLETO),
   ]);
-  const medio = Number(medioRaw);
-  const completo = Number(completoRaw);
-  return {
-    medio: Number.isFinite(medio) && medio > 0 ? medio : TARIFA_MEDIO_TURNO_DEFAULT,
-    completo: Number.isFinite(completo) && completo > 0 ? completo : TARIFA_TURNO_COMPLETO_DEFAULT,
-  };
+  return tarifasTurnoDe(medioRaw, completoRaw);
 }
 
 export async function setTarifaMedioTurno(valor: number): Promise<void> {

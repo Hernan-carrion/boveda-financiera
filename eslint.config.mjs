@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Generado por scripts/build-alertas.mjs.
+    "supabase/functions/send-alertas/index.ts",
   ]),
 ]);
 

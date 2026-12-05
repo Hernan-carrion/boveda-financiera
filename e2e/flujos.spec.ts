@@ -132,4 +132,12 @@ test.describe("flujos críticos", () => {
     await page.goto("/");
     await expect(page.getByText(/101.800/).first()).toBeVisible();
   });
+
+  test("fijar el estimado de hoy en 110.000 deja ese número en el calendario", async ({ page }) => {
+    await page.goto("/calendario");
+    await page.getByLabel("Saldo estimado de hoy").fill("110000");
+    await page.getByRole("button", { name: "Fijar estimado de hoy" }).click();
+    await expect(page.getByText(/Estimado de hoy: .*110.000/)).toBeVisible();
+    await expect(page.getByText(/Hoy tenés .*110.000/)).toBeVisible();
+  });
 });

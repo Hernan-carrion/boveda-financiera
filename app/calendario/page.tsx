@@ -245,7 +245,7 @@ export default function CalendarioPage() {
           Son sólo previsiones: no mueven plata ni tocan tus saldos hasta que las registrás como
           movimiento. Las suscripciones activas y los resúmenes de tarjeta aparecen solos como gastos.
         </p>
-        <SaldosCuentasCalendario cuentas={cuentas ?? []} />
+        <SaldosCuentasCalendario cuentas={cuentas ?? []} estimadoHoy={saldos.get(hoy)?.saldo} />
         <SaldoEstimado proyeccion={proyeccion} etiquetaMes={etiquetaMes} />
         <div className="mt-3">
           {monedasAMostrar.map((moneda) => {

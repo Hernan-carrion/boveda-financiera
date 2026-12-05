@@ -213,7 +213,7 @@ describe("tarjetasEnMes", () => {
     assert.equal(tarjetasEnMes([tarjeta()], [deuda({ monto_total: 0 })], dic).length, 0);
   });
 
-  test("una tarjeta por moneda, cada una con su deuda", () => {
+  test("un solo pago por moneda, con todas las tarjetas juntas", () => {
     const out = tarjetasEnMes(
       [tarjeta(), tarjeta({ id: 2, nombre: "Amex", moneda: "USD" })],
       [deuda(), deuda({ tarjeta_id: 2, monto_total: 80 })],
@@ -222,10 +222,46 @@ describe("tarjetasEnMes", () => {
     assert.deepEqual(
       out.map((o) => [o.titulo, o.moneda, o.monto]),
       [
-        ["Resumen Amex", "USD", 80],
-        ["Resumen Visa", "ARS", 10000],
+        ["Pago de tarjetas", "ARS", 10000],
+        ["Pago de tarjetas", "USD", 80],
       ],
     );
+  });
+
+  test("Naranja + Master + Data = un solo gasto, descontando las suscripciones, en el primer vencimiento", () => {
+    const out = tarjetasEnMes(
+      [
+        tarjeta({ id: 1, nombre: "Naranja", dia_vencimiento: 10 }),
+        tarjeta({ id: 2, nombre: "Master", dia_vencimiento: 5 }),
+        tarjeta({ id: 3, nombre: "Data", dia_vencimiento: 20 }),
+      ],
+      [
+        deuda({ tarjeta_id: 1, monto_total: 50000 }),
+        deuda({ tarjeta_id: 2, monto_total: 30000 }),
+        deuda({ tarjeta_id: 3, monto_total: 20000 }),
+      ],
+      dic,
+      [sub({ id: 1, monto: 6000, descuenta_de_tarjeta: true }), sub({ id: 2, monto: 4000, descuenta_de_tarjeta: true }), sub({ id: 3, monto: 9999 })],
+    );
+    assert.equal(out.length, 1);
+    assert.equal(out[0].monto, 90000); // 100.000 − 10.000 de suscripciones marcadas
+    assert.equal(out[0].fecha, "2026-12-05");
+    assert.equal(out[0].cumplida, false);
+  });
+
+  test("las suscripciones siguen saliendo aparte en su propia fecha", () => {
+    const subs = [sub({ id: 1, monto: 6000, descuenta_de_tarjeta: true, dia_cobro: 15 })];
+    const aparte = suscripcionesEnMes(subs, dic, HOY);
+    assert.equal(aparte.length, 1);
+    assert.equal(aparte[0].fecha, "2026-12-15");
+    assert.equal(aparte[0].monto, 6000);
+  });
+
+  test("si las suscripciones cubren todo el resumen no queda pago", () => {
+    const out = tarjetasEnMes([tarjeta()], [deuda({ monto_total: 5000 })], dic, [
+      sub({ monto: 6000, descuenta_de_tarjeta: true }),
+    ]);
+    assert.equal(out.length, 0);
   });
 });
 

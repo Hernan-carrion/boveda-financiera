@@ -70,7 +70,7 @@ describe("descuentoMensualPorMoneda", () => {
 describe("previewPagoTarjeta", () => {
   test("resta el descuento mensual al saldo pendiente del período", () => {
     const r = previewPagoTarjeta([deuda({ monto_pagado: 2000 })], [tarjeta({})], { ARS: 3000 });
-    assert.deepEqual(r, [{ periodo: "2026-12", moneda: "ARS", bruto: 8000, descuento: 3000, neto: 5000 }]);
+    assert.deepEqual(r, [{ periodo: "2026-12", moneda: "ARS", bruto: 8000, descuento: 3000, neto: 5000, detalle: [{ tarjeta_id: 1, nombre: "Visa", monto: 8000 }] }]);
   });
 
   test("suma las tarjetas del mismo período y aplica el descuento una sola vez", () => {

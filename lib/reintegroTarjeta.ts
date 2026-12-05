@@ -19,6 +19,8 @@ export interface FilaPreviewPago {
   descuento: number;
   /** `bruto - descuento`. Negativo = las suscripciones superan al resumen. */
   neto: number;
+  /** Cuánto aporta cada tarjeta al bruto (lo que falta pagar de su resumen). */
+  detalle: { tarjeta_id: number; nombre: string; monto: number }[];
 }
 
 const redondear = (n: number) => Math.round(n * 100) / 100;
@@ -50,17 +52,30 @@ export function previewPagoTarjeta(
   descuentoMensual: MontosPorMoneda,
 ): FilaPreviewPago[] {
   const monedaDeTarjeta = new Map<number, Moneda>();
-  for (const t of tarjetas) if (t.id != null) monedaDeTarjeta.set(t.id, t.moneda);
+  const nombreDeTarjeta = new Map<number, string>();
+  for (const t of tarjetas) {
+    if (t.id == null) continue;
+    monedaDeTarjeta.set(t.id, t.moneda);
+    nombreDeTarjeta.set(t.id, t.nombre);
+  }
 
-  const pendiente = new Map<string, { periodo: string; moneda: Moneda; bruto: number }>();
+  const pendiente = new Map<
+    string,
+    { periodo: string; moneda: Moneda; bruto: number; detalle: FilaPreviewPago["detalle"] }
+  >();
   for (const d of deudas) {
     const moneda = monedaDeTarjeta.get(d.tarjeta_id);
     if (!moneda) continue;
     const falta = Math.max(0, d.monto_total - d.monto_pagado);
     if (falta < 0.005) continue;
     const clave = `${d.periodo}|${moneda}`;
-    const fila = pendiente.get(clave) ?? { periodo: d.periodo, moneda, bruto: 0 };
+    const fila = pendiente.get(clave) ?? { periodo: d.periodo, moneda, bruto: 0, detalle: [] };
     fila.bruto += falta;
+    fila.detalle.push({
+      tarjeta_id: d.tarjeta_id,
+      nombre: nombreDeTarjeta.get(d.tarjeta_id) ?? "Tarjeta",
+      monto: redondear(falta),
+    });
     pendiente.set(clave, fila);
   }
 
@@ -69,6 +84,13 @@ export function previewPagoTarjeta(
     .map((f) => {
       const bruto = redondear(f.bruto);
       const descuento = descuentoMensual[f.moneda] ?? 0;
-      return { periodo: f.periodo, moneda: f.moneda, bruto, descuento, neto: redondear(bruto - descuento) };
+      return {
+        periodo: f.periodo,
+        moneda: f.moneda,
+        bruto,
+        descuento,
+        neto: redondear(bruto - descuento),
+        detalle: f.detalle.sort((a, b) => a.nombre.localeCompare(b.nombre)),
+      };
     });
 }

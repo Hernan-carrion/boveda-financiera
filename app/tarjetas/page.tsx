@@ -5,7 +5,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { addMonths } from "date-fns";
 import { CalendarClock, CreditCard, Layers, Pencil, Plus } from "lucide-react";
 import { bovedaDB, type CompraTarjeta, type Moneda } from "@/lib/db";
-import { registrarCompraTarjeta, pagarDeudaTarjeta } from "@/lib/actions";
+import { registrarCompraTarjeta } from "@/lib/actions";
 import { calcularProgresoCompra, montoPorCuota } from "@/lib/cuotas";
 import { formatMoneda, periodoActual, cn } from "@/lib/utils";
 import { ProgressBar } from "@/components/ProgressBar";
@@ -16,7 +16,7 @@ import {
   previewPagoTarjeta,
   suscripcionesDescontables,
 } from "@/lib/reintegroTarjeta";
-import { Card, SectionTitle, Field, EmptyState, inputCls, btnCls, btnGhostCls, PageHeader, LoadingState } from "@/components/ui";
+import { Card, SectionTitle, Field, EmptyState, inputCls, btnCls, PageHeader, LoadingState } from "@/components/ui";
 
 /** Un resumen que quedó en $0 sin pagos (ej: tras editar una compra) no se muestra. */
 const tieneMovimiento = (d: { monto_total: number; monto_pagado: number }) =>
@@ -170,15 +170,16 @@ export default function TarjetasPage() {
       </section>
 
       <section>
-        <SectionTitle>Total a pagar descontando suscripciones</SectionTitle>
+        <SectionTitle>Pago único de tarjetas</SectionTitle>
         <p className="mb-3 text-xs text-subtle">
-          Vista previa: el resumen pendiente de cada período menos las
-          suscripciones que te reintegran. No cambia saldos ni resúmenes.
+          Un solo pago por período: la suma de todas las tarjetas menos las
+          suscripciones que se descuentan (esas se siguen cobrando aparte, en su
+          fecha). Queda un solo egreso con el detalle de cada tarjeta.
         </p>
         {tarjetas === undefined || deudas === undefined || suscripciones === undefined ? (
           <LoadingState />
         ) : (
-          <PreviewPagoTarjeta descontables={descontables} filas={filasPreview} />
+          <PreviewPagoTarjeta descontables={descontables} filas={filasPreview} cuentas={cuentas ?? []} />
         )}
       </section>
 
@@ -266,7 +267,6 @@ export default function TarjetasPage() {
                 deuda={d}
                 tarjetaNombre={nombreTarjeta(d.tarjeta_id)}
                 moneda={monedaTarjeta(d.tarjeta_id)}
-                cuentas={cuentas ?? []}
               />
             ))}
           </div>
@@ -495,7 +495,6 @@ function DeudaRow({
   deuda,
   tarjetaNombre,
   moneda,
-  cuentas,
 }: {
   deuda: {
     id?: number;
@@ -506,27 +505,7 @@ function DeudaRow({
   };
   tarjetaNombre: string;
   moneda: Moneda;
-  cuentas: { id?: number; nombre: string; moneda: string }[];
 }) {
-  const [cuentaId, setCuentaId] = useState("");
-  const [monto, setMonto] = useState("");
-  const [msg, setMsg] = useState<string | null>(null);
-  const restante = deuda.monto_total - deuda.monto_pagado;
-
-  async function pagar(e: React.FormEvent) {
-    e.preventDefault();
-    const cid = Number(cuentaId);
-    const m = Number(monto) || restante;
-    if (!cid || m <= 0) {
-      setMsg("Elegí cuenta y monto.");
-      return;
-    }
-    if (deuda.id == null) return;
-    await pagarDeudaTarjeta(deuda.id, cid, m);
-    setMonto("");
-    setMsg("Pago aplicado ✓");
-  }
-
   return (
     <Card>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
@@ -549,37 +528,6 @@ function DeudaRow({
         </span>
       </div>
 
-      {deuda.estado !== "pagada" && (
-        <form
-          onSubmit={pagar}
-          className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4"
-        >
-          <select
-            className={inputCls}
-            value={cuentaId}
-            onChange={(e) => setCuentaId(e.target.value)}
-          >
-            <option value="">Pagar desde…</option>
-            {cuentas.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.nombre} ({c.moneda})
-              </option>
-            ))}
-          </select>
-          <input
-            type="number"
-            min={0}
-            className={inputCls}
-            value={monto}
-            onChange={(e) => setMonto(e.target.value)}
-            placeholder={`Restante ${restante}`}
-          />
-          <button type="submit" className={btnGhostCls}>
-            Pagar
-          </button>
-        </form>
-      )}
-      {msg && <p className="mt-2 text-xs text-zinc-400">{msg}</p>}
     </Card>
   );
 }

@@ -16,6 +16,7 @@ var CLAVE_SUELDO_DIAS_LIBRES = "sueldo_diario_dias_libres";
 var CLAVE_SUELDO_FERIADOS_TRABAJADOS = "sueldo_diario_feriados_trabajados";
 var CLAVE_PUSH_ALERTA_SALDO = "push_alerta_saldo";
 var CLAVE_PUSH_CIERRE_DIA = "push_cierre_dia";
+var CLAVE_SUELDO_AJUSTE = "sueldo_diario_ajuste";
 
 // lib/categorizer.ts
 var CATEGORIA_CAMBIO_DIVISA = "Cambio de divisa";
@@ -181,7 +182,7 @@ function arrastreSueldo(config, hoy, cobrados) {
   }
   let cobrado = 0;
   for (const [f2, m] of Object.entries(cobrados)) if (f2 >= desde && f2 < hasta) cobrado += m;
-  return Math.round((devengado - cobrado) * 100) / 100;
+  return Math.round((devengado - cobrado + (config.ajuste ?? 0)) * 100) / 100;
 }
 function arrastresDesdeHoy(config, hasta, hoy, cobrados) {
   const out = /* @__PURE__ */ new Map();
@@ -461,6 +462,10 @@ function leerListaFechas(raw) {
     return [];
   }
 }
+function numeroOCero(raw) {
+  const n = Number(raw);
+  return raw !== void 0 && raw !== "" && Number.isFinite(n) ? n : 0;
+}
 function diasMarcadosDe(filas) {
   const out = {};
   for (const f2 of filas) {
@@ -479,7 +484,8 @@ function construirConfigSueldoDiario(leer, diasTrabajados = []) {
     feriadosTrabajados: leerListaFechas(leer(CLAVE_SUELDO_FERIADOS_TRABAJADOS)),
     montoTurno: tarifas.medio,
     arrastreDesde: arrastre && esFechaValida(arrastre) ? arrastre : void 0,
-    diasMarcados: diasMarcadosDe(diasTrabajados)
+    diasMarcados: diasMarcadosDe(diasTrabajados),
+    ajuste: numeroOCero(leer(CLAVE_SUELDO_AJUSTE))
   };
 }
 function inicioCobrosSueldo(config, hoy = /* @__PURE__ */ new Date()) {

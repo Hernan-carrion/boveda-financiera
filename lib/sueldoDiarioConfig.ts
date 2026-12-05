@@ -1,4 +1,5 @@
 import {
+  CLAVE_SUELDO_AJUSTE,
   CLAVE_SUELDO_ARRASTRE_DESDE,
   CLAVE_SUELDO_DIAS_LIBRES,
   CLAVE_SUELDO_DOMINGOS,
@@ -50,6 +51,11 @@ export function leerListaFechas(raw: string | undefined): string[] {
   }
 }
 
+function numeroOCero(raw: string | undefined): number {
+  const n = Number(raw);
+  return raw !== undefined && raw !== "" && Number.isFinite(n) ? n : 0;
+}
+
 /** Días marcados como medio turno o turno completo en la Cuenta sueldo: fecha → monto de ese día. */
 export function diasMarcadosDe(
   filas: readonly { fecha: string; turno: string; monto: number }[],
@@ -80,6 +86,7 @@ export function construirConfigSueldoDiario(
     montoTurno: tarifas.medio,
     arrastreDesde: arrastre && esFechaValida(arrastre) ? arrastre : undefined,
     diasMarcados: diasMarcadosDe(diasTrabajados),
+    ajuste: numeroOCero(leer(CLAVE_SUELDO_AJUSTE)),
   };
 }
 

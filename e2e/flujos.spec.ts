@@ -77,7 +77,7 @@ test.describe("flujos críticos", () => {
     await page.reload();
     await expect(page.getByText(/Cobraste .* de más en días anteriores/)).toBeVisible();
     await expect(page.getByPlaceholder("Monto")).toHaveValue("20000");
-    await expect(page.getByRole("button", { name: /Cobrar 1 turno/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: /Cobrar turno 1 de 2/ })).toBeVisible();
   });
 
   test("el saldo del sueldo (a favor / en contra) es el mismo en dashboard, calendario y cuenta sueldo", async ({ page }) => {
@@ -101,5 +101,22 @@ test.describe("flujos críticos", () => {
       await page.goto(ruta);
       await expect(page.getByText(/Saldo del sueldo:.*En tu contra.*20.000/)).toBeVisible();
     }
+  });
+
+  test("fijar el saldo inicial (8.550 a favor, hoy cobrado) lo muestra el dashboard y cobra por turno", async ({ page }) => {
+    await page.clock.install({ time: new Date("2026-12-10T15:00:00") });
+    await page.goto("/configuracion");
+    await page.getByLabel("Saldo del sueldo", { exact: true }).fill("8550");
+    await page.getByRole("button", { name: "Fijar saldo" }).click();
+    await expect(page.getByText(/Saldo fijado: a tu favor/)).toBeVisible();
+
+    await page.goto("/");
+    await expect(page.getByText(/Saldo del sueldo:.*A tu favor.*8.550/)).toBeVisible();
+    await expect(page.getByText(/2 turnos de .*20.000.* cobrados 0 de 2/)).toBeVisible();
+
+    // Cobrar un turno: queda 1 de 2 cobrado.
+    await page.getByRole("button", { name: /Cobrar turno 1 de 2/ }).click();
+    await expect(page.getByText(/Sueldo acreditado a Mercado Pago/)).toBeVisible();
+    await expect(page.getByText(/cobrados 1 de 2/)).toBeVisible();
   });
 });

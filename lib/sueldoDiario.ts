@@ -1,6 +1,7 @@
 import { getConfig, setConfig } from "./config";
 import {
   bovedaDB,
+  CLAVE_SUELDO_AJUSTE,
   CLAVE_SUELDO_ARRASTRE_DESDE,
   CLAVE_SUELDO_DIAS_LIBRES,
   CLAVE_SUELDO_DOMINGOS,
@@ -9,8 +10,8 @@ import {
   CLAVE_TARIFA_TURNO_COMPLETO,
 } from "./db";
 import { FERIADOS } from "./feriados";
-import { fechaIso, type ConfigSueldoDiario } from "./previsiones";
-import { construirConfigSueldoDiario, esFechaValida, leerListaFechas } from "./sueldoDiarioConfig";
+import { fechaIso, saldoSueldo, sueldoCobradoPorDia, type ConfigSueldoDiario } from "./previsiones";
+import { construirConfigSueldoDiario, esFechaValida, inicioCobrosSueldo, leerListaFechas } from "./sueldoDiarioConfig";
 
 export { inicioCobrosSueldo } from "./sueldoDiarioConfig";
 
@@ -28,6 +29,7 @@ export async function getSueldoDiarioConfig(): Promise<ConfigSueldoDiario> {
     CLAVE_SUELDO_DIAS_LIBRES,
     CLAVE_SUELDO_FERIADOS_TRABAJADOS,
     CLAVE_SUELDO_ARRASTRE_DESDE,
+    CLAVE_SUELDO_AJUSTE,
   ];
   const [valores, dias] = await Promise.all([
     Promise.all(claves.map(async (c) => [c, await getConfig(c)] as const)).then((e) => new Map(e)),
@@ -43,6 +45,27 @@ export async function getSueldoDiarioConfig(): Promise<ConfigSueldoDiario> {
 export async function setArrastreSueldo(activo: boolean, desde: string = fechaDeHoy()): Promise<void> {
   if (activo && !esFechaValida(desde)) throw new Error("La fecha no es válida.");
   await setConfig(CLAVE_SUELDO_ARRASTRE_DESDE, activo ? desde : "");
+  // Un saldo fijado a mano no sobrevive a apagar la cuenta.
+  if (!activo) await setConfig(CLAVE_SUELDO_AJUSTE, "0");
+}
+
+/**
+ * Fija el saldo del sueldo contando hoy: `saldo` positivo = a tu favor (te
+ * deben), negativo = en tu contra (cobraste de más). Prende el arrastre si
+ * estaba apagado (desde hoy) y guarda la diferencia con lo calculado por días y
+ * cobros como un ajuste, así lo cobrado de hoy en adelante sigue sumando y restando.
+ * Sirve para arrancar con una cuenta que ya traías.
+ */
+export async function fijarSaldoSueldo(saldo: number, hoy: Date = new Date()): Promise<void> {
+  if (!Number.isFinite(saldo)) throw new Error("El saldo no es un número válido.");
+  if (!(await getConfig(CLAVE_SUELDO_ARRASTRE_DESDE))) {
+    await setArrastreSueldo(true, fechaIso(hoy.getFullYear(), hoy.getMonth(), hoy.getDate()));
+  }
+  const cfg = { ...(await getSueldoDiarioConfig()), ajuste: 0 };
+  const desde = inicioCobrosSueldo(cfg, hoy);
+  const cobrados = sueldoCobradoPorDia(await bovedaDB.transacciones.filter((t) => t.fecha >= desde).toArray());
+  const calculado = saldoSueldo(cfg, hoy, cobrados);
+  await setConfig(CLAVE_SUELDO_AJUSTE, String(Math.round((saldo - calculado) * 100) / 100));
 }
 
 function fechaDeHoy(): string {

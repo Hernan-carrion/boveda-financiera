@@ -1199,3 +1199,29 @@ describe("sueldo diario sincronizado con la Cuenta sueldo (días marcados) y sal
     assert.equal(saldoSueldo({ ...c, arrastreDesde: undefined }, hoy(10), {}), 0);
   });
 });
+
+describe("el saldo fijado el mismo día que arranca el arrastre", () => {
+  const hoyD = new Date(2026, 11, 10, 15);
+  const cfg = {
+    monto: 40000,
+    domingos: true,
+    diasLibres: [],
+    feriados: [],
+    feriadosTrabajados: [],
+    montoTurno: 20000,
+    arrastreDesde: "2026-12-10",
+    ajuste: -31450, // saldo 8.550 contando hoy: 8.550 − 40.000 de hoy
+  };
+
+  test("hoy sólo queda por cobrar el saldo fijado y el estimado de hoy suma 8.550", () => {
+    assert.equal(saldoSueldo(cfg, hoyD, {}), 8550);
+    const hoyOc = sueldoDiarioEnMes(cfg, { year: 2026, month: 11 }, hoyD, {}).find((o) => o.fecha === "2026-12-10");
+    assert.equal(hoyOc?.monto, 8550);
+    assert.equal(hoyOc?.cumplida, false);
+  });
+
+  test("al día siguiente vuelve a corresponder el día completo", () => {
+    const m = sueldoDiarioEnMes(cfg, { year: 2026, month: 11 }, hoyD, {}).find((o) => o.fecha === "2026-12-11");
+    assert.equal(m?.monto, 40000);
+  });
+});

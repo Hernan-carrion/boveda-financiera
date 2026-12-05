@@ -70,3 +70,16 @@ export function ajustesDelMes(transacciones: Transaccion[], periodo: string): Aj
   }
   return out;
 }
+
+/**
+ * Qué saldo tiene que tener una cuenta para que el saldo estimado de hoy (el
+ * del calendario: lo que hay + lo previsto que falta hasta hoy) sea `objetivo`.
+ * El estimado se mueve peso a peso con el saldo de la cuenta.
+ */
+export function saldoCuentaParaEstimado(
+  saldoCuenta: number,
+  estimadoHoy: number,
+  objetivo: number,
+): number {
+  return aCentavos(saldoCuenta + (objetivo - estimadoHoy));
+}

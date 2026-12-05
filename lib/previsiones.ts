@@ -369,7 +369,9 @@ export function arrastreSueldo(
   const desde = config.arrastreDesde ?? "";
   const hasta = hoyIso(hoy);
   const inicio = partesFecha(desde);
-  if (!inicio || !(config.monto > 0) || desde >= hasta) return 0;
+  if (!inicio || !(config.monto > 0) || desde > hasta) return 0;
+  // Arranca hoy: todavía no se devengó ningún día, pero el saldo que se fijó (ajuste) ya vale.
+  if (desde === hasta) return Math.round((config.ajuste ?? 0) * 100) / 100;
   let devengado = 0;
   for (let i = 0; i < 3650; i++) {
     const f = fechaDe(new Date(inicio.y, inicio.m0, inicio.d + i));
@@ -735,17 +737,22 @@ export function sueldoDeHoy(
   const cobrados = sueldoCobradoPorDia(transacciones);
   const cobrado = cobrados[fecha] ?? 0;
   const arrastre = cfg?.arrastreDesde ? arrastreSueldo(cfg, hoy, cobrados) : 0;
+  const falta = Math.max(0, Math.round((previsto + arrastre - cobrado) * 100) / 100);
   return {
     previsto,
     cobrado,
     arrastre,
     saldo: cfg?.arrastreDesde ? saldoSueldo(cfg, hoy, cobrados) : 0,
-    falta: Math.max(0, Math.round((previsto + arrastre - cobrado) * 100) / 100),
+    falta,
     ...(cfg?.montoTurno
       ? {
           montoTurno: cfg.montoTurno,
           turnos: Math.round(previsto / cfg.montoTurno),
-          turnosCobrados: Math.min(Math.round(previsto / cfg.montoTurno), Math.floor(cobrado / cfg.montoTurno)),
+          // Turnos ya saldados: lo del día que ya no falta (cobrado hoy o adelantado de otros días).
+          turnosCobrados: Math.min(
+            Math.round(previsto / cfg.montoTurno),
+            Math.floor(Math.max(0, previsto - falta) / cfg.montoTurno),
+          ),
         }
       : {}),
   };

@@ -77,7 +77,7 @@ test.describe("flujos críticos", () => {
     await page.reload();
     await expect(page.getByText(/Cobraste .* de más en días anteriores/)).toBeVisible();
     await expect(page.getByPlaceholder("Monto")).toHaveValue("20000");
-    await expect(page.getByRole("button", { name: /Cobrar turno 1 de 2/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: /Cobrar turno 2 de 2/ })).toBeVisible();
   });
 
   test("el saldo del sueldo (a favor / en contra) es el mismo en dashboard, calendario y cuenta sueldo", async ({ page }) => {
@@ -112,12 +112,12 @@ test.describe("flujos críticos", () => {
 
     await page.goto("/");
     await expect(page.getByText(/Saldo del sueldo:.*A tu favor.*8.550/)).toBeVisible();
-    await expect(page.getByText(/2 turnos de .*20.000.* cobrados 0 de 2/)).toBeVisible();
+    // Hoy ya está cobrado salvo los 8.550 que te deben: un turno saldado y el otro por cobrar.
+    await expect(page.getByText(/2 turnos de .*20.000.* cobrados 1 de 2/)).toBeVisible();
 
-    // Cobrar un turno: queda 1 de 2 cobrado.
-    await page.getByRole("button", { name: /Cobrar turno 1 de 2/ }).click();
+    await page.getByRole("button", { name: /Cobrar turno 2 de 2/ }).click();
     await expect(page.getByText(/Sueldo acreditado a Mercado Pago/)).toBeVisible();
-    await expect(page.getByText(/cobrados 1 de 2/)).toBeVisible();
+    await expect(page.getByText(/cobrados 2 de 2/)).toBeVisible();
   });
 
   test("ajustar el saldo de Mercado Pago desde el calendario cambia dashboard y proyección", async ({ page }) => {
@@ -131,5 +131,31 @@ test.describe("flujos críticos", () => {
 
     await page.goto("/");
     await expect(page.getByText(/101.800/).first()).toBeVisible();
+  });
+
+  test("fijar el estimado de hoy en 110.000 deja ese número en el calendario", async ({ page }) => {
+    await page.goto("/calendario");
+    await page.getByLabel("Saldo estimado de hoy").fill("110000");
+    await page.getByRole("button", { name: "Fijar estimado de hoy" }).click();
+    await expect(page.getByText(/Estimado de hoy: .*110.000/)).toBeVisible();
+    await expect(page.getByText(/Hoy tenés .*110.000/)).toBeVisible();
+  });
+
+  test("saldos iniciales: Mercado Pago 101.800 + sueldo 8.550 a favor da un estimado de hoy de 110.350", async ({ page }) => {
+    await page.clock.install({ time: new Date("2026-12-10T15:00:00") });
+    // Base del sueldo: 8.550 a favor contando hoy.
+    await page.goto("/configuracion");
+    await page.getByLabel("Saldo del sueldo", { exact: true }).fill("8550");
+    await page.getByRole("button", { name: "Fijar saldo" }).click();
+    await expect(page.getByText(/Saldo fijado: a tu favor/)).toBeVisible();
+
+    // Base de la cuenta: Mercado Pago 101.800.
+    await page.goto("/calendario");
+    const fila = page.locator("div", { hasText: /^Mercado Pago/ }).filter({ has: page.getByRole("button", { name: "Ajustar saldo" }) }).last();
+    await fila.getByRole("button", { name: "Ajustar saldo" }).click();
+    await page.getByLabel("Saldo real de Mercado Pago").fill("101800");
+    await page.getByRole("button", { name: "Guardar" }).click();
+
+    await expect(page.getByText(/Estimado de hoy: .*110.350/)).toBeVisible();
   });
 });

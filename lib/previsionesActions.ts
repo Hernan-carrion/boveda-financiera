@@ -176,6 +176,8 @@ export async function registrarPrevisionComoMovimiento(
       await bovedaDB.cuentas.update(cuenta.id, {
         saldo: cuenta.saldo + (tipo === "egreso" ? -importe : importe),
       });
+      const ahora = new Date();
+      const periodo = fechaIso(ahora.getFullYear(), ahora.getMonth(), 1).slice(0, 7);
       const transaccionId = await bovedaDB.transacciones.add({
         cuenta_id: cuenta.id,
         tipo,
@@ -183,9 +185,12 @@ export async function registrarPrevisionComoMovimiento(
         moneda: p.moneda,
         categoria: "Sin categoría",
         descripcion: p.titulo,
-        fecha: new Date().toISOString(),
+        fecha: ahora.toISOString(),
+        prevision_id: id,
+        prevision_periodo: periodo,
       });
-      if (p.repetir === "ninguna") await bovedaDB.previsiones.update(id, { cumplida: true });
+      // Una sola vez: se tilda la previsión; si se repite, la ocurrencia de este mes.
+      await marcarPrevisionCumplida(id, true, periodo);
       return Number(transaccionId);
     },
   );
@@ -196,13 +201,17 @@ export async function registrarPrevisionComoMovimiento(
  * registrado (mismo tipo, moneda y monto, fecha cercana), para que el saldo
  * estimado no la reste otra vez: ya está en la cuenta. Hay que llamarla dentro
  * de la misma transacción de Dexie que registra el movimiento, con
- * `bovedaDB.previsiones` entre las tablas. Devuelve el id de la previsión tildada (si es repetida, sólo cumple la ocurrencia de ese mes).
+ * `bovedaDB.previsiones` entre las tablas. Devuelve el id de la previsión tildada (si es repetida, sólo cumple la ocurrencia de ese mes) y, si se le pasa
+ * el id del movimiento, deja anotado el vínculo en él.
  */
-export async function conciliarPrevision(mov: {
-  tipo: "egreso" | "ingreso";
-  moneda: Moneda;
-  monto: number;
-}): Promise<number | null> {
+export async function conciliarPrevision(
+  mov: {
+    tipo: "egreso" | "ingreso";
+    moneda: Moneda;
+    monto: number;
+  },
+  transaccionId?: number,
+): Promise<number | null> {
   const ahora = new Date();
   const o = ocurrenciaParaConciliar(await bovedaDB.previsiones.toArray(), {
     tipo: mov.tipo === "egreso" ? "gasto" : "ingreso",
@@ -213,6 +222,17 @@ export async function conciliarPrevision(mov: {
   const id = o?.prevision?.id;
   if (o == null || id == null) return null;
   // Se llama dentro de la transacción del movimiento: `marcarPrevisionCumplida` abre una anidada, que Dexie admite.
-  await marcarPrevisionCumplida(id, true, o.fecha.slice(0, 7));
+  const periodo = o.fecha.slice(0, 7);
+  await marcarPrevisionCumplida(id, true, periodo);
+  // Se anota el vínculo en el movimiento: borrarlo después deja la previsión pendiente otra vez.
+  if (transaccionId != null) {
+    await bovedaDB.transacciones.update(transaccionId, { prevision_id: id, prevision_periodo: periodo });
+  }
   return id;
+}
+
+/** Vuelve a dejar pendiente la previsión que cumplió un movimiento (al borrarlo). Va dentro de su transacción. */
+export async function reabrirPrevisionDe(tx: { prevision_id?: number | null; prevision_periodo?: string | null }): Promise<void> {
+  if (tx.prevision_id == null) return;
+  await marcarPrevisionCumplida(tx.prevision_id, false, tx.prevision_periodo ?? undefined);
 }

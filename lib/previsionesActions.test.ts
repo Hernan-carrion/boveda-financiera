@@ -135,6 +135,14 @@ describe("registrarPrevisionComoMovimiento", () => {
     assert.equal(await bovedaDB.transacciones.count(), 1);
   });
 
+  test("el movimiento queda vinculado a la previsión que cumplió", async () => {
+    const id = await crearPrevision(base);
+    const txId = await registrarPrevisionComoMovimiento(id, 2);
+    const t = await bovedaDB.transacciones.get(txId);
+    assert.equal(t?.prevision_id, id);
+    assert.match(t?.prevision_periodo ?? "", /^\d{4}-\d{2}$/);
+  });
+
   test("una previsión que se repite no se marca cumplida y se puede registrar de nuevo", async () => {
     await bovedaDB.cuentas.update(2, { saldo: 100000 });
     const id = await crearPrevision({ ...base, repetir: "mensual" });

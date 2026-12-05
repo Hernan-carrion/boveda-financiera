@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { MP, ponerSaldo, reiniciarBase, saldo } from "./test-support/baseLimpia";
 import { bovedaDB, type Prevision } from "./db";
 import type { ResultadoGasto } from "./categorizer";
-import { cobrarIngresoExtra, cobrarSueldo, registrarTransaccion } from "./actions";
+import { borrarTransaccion, cobrarIngresoExtra, cobrarSueldo, registrarTransaccion } from "./actions";
 import { fechaIso } from "./previsiones";
 
 beforeEach(reiniciarBase);
@@ -112,5 +112,51 @@ describe("cobrar el sueldo o un ingreso extra también concilia", () => {
     const id = await previsionar({ tipo: "ingreso", titulo: "Comisión", monto: 12000 });
     await cobrarIngresoExtra("Comisiones", 12000);
     assert.equal(await cumplida(id), true);
+  });
+});
+
+describe("borrar el movimiento reabre la previsión que cumplió", () => {
+  test("un gasto único vuelve a quedar pendiente y la plata se devuelve a la cuenta", async () => {
+    await ponerSaldo(MP, 100000);
+    const id = await previsionar();
+    const txId = Number(await registrarTransaccion(gasto()));
+    assert.equal((await bovedaDB.transacciones.get(txId))?.prevision_id, id);
+    assert.equal(await cumplida(id), true);
+    await borrarTransaccion(txId);
+    assert.equal(await cumplida(id), false);
+    assert.equal(await saldo(MP), 100000);
+  });
+
+  test("una mensual reabre sólo la ocurrencia del mes del movimiento", async () => {
+    const id = await previsionar({ repetir: "mensual", fecha: "2026-01-" + hoy.slice(8), cumplidas_meses: ["2025-12"] });
+    const txId = Number(await registrarTransaccion(gasto()));
+    assert.deepEqual((await bovedaDB.previsiones.get(id))?.cumplidas_meses, ["2025-12", hoy.slice(0, 7)]);
+    await borrarTransaccion(txId);
+    assert.deepEqual((await bovedaDB.previsiones.get(id))?.cumplidas_meses, ["2025-12"]);
+  });
+
+  test("el cobro de sueldo también deja el vínculo", async () => {
+    const id = await previsionar({ tipo: "ingreso", titulo: "Sueldo", monto: 40000 });
+    await cobrarSueldo(40000);
+    const [t] = await bovedaDB.transacciones.toArray();
+    assert.equal(t.prevision_id, id);
+    await borrarTransaccion(t.id as number);
+    assert.equal(await cumplida(id), false);
+  });
+
+  test("un movimiento sin previsión se borra igual y no toca otras previsiones cumplidas", async () => {
+    const otra = await previsionar({ cumplida: true, monto: 777 });
+    const txId = Number(await registrarTransaccion(gasto({ monto: 123 })));
+    assert.equal((await bovedaDB.transacciones.get(txId))?.prevision_id, undefined);
+    await borrarTransaccion(txId);
+    assert.equal(await cumplida(otra), true);
+  });
+
+  test("si la previsión ya fue borrada, borrar el movimiento no falla", async () => {
+    const id = await previsionar();
+    const txId = Number(await registrarTransaccion(gasto()));
+    await bovedaDB.previsiones.delete(id);
+    await borrarTransaccion(txId);
+    assert.equal((await bovedaDB.transacciones.get(txId))?.eliminado, true);
   });
 });

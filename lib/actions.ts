@@ -24,7 +24,7 @@ import { calcularCuotas } from "./cuotas";
 import { getTarifasTurno } from "./config";
 import { avanzarSiVencida, diaAnclaVigente, diaDeFecha, diasHasta } from "./recordatorios";
 import { diasEnMes } from "./previsiones";
-import { conciliarPrevision } from "./previsionesActions";
+import { conciliarPrevision, reabrirPrevisionDe } from "./previsionesActions";
 
 /**
  * Todas las mutaciones pasan por acá para mantener consistente el saldo de
@@ -72,7 +72,7 @@ export async function registrarTransaccion(res: ResultadoGasto) {
     });
     // Un gasto o ingreso común cumple la previsión que lo anticipaba (si la hay).
     if (res.tipo === "egreso" || res.tipo === "ingreso") {
-      await conciliarPrevision({ tipo: res.tipo, moneda: res.moneda, monto: Math.abs(res.monto) });
+      await conciliarPrevision({ tipo: res.tipo, moneda: res.moneda, monto: Math.abs(res.monto) }, Number(id));
     }
     return id;
   });
@@ -166,10 +166,11 @@ export async function actualizarTransaccion(id: number, cambios: CambiosTransacc
 /**
  * "Borra" un movimiento: revierte su efecto en el saldo de la cuenta y lo
  * marca `eliminado: true` (borrado lógico — ver el comentario en `lib/db.ts`
- * sobre por qué no se borra físicamente). Queda fuera de todas las vistas.
+ * sobre por qué no se borra físicamente). Queda fuera de todas las vistas. Si
+ * había cumplido una previsión, esa previsión vuelve a quedar pendiente.
  */
 export async function borrarTransaccion(id: number) {
-  return bovedaDB.transaction("rw", bovedaDB.cuentas, bovedaDB.transacciones, async () => {
+  return bovedaDB.transaction("rw", bovedaDB.cuentas, bovedaDB.transacciones, bovedaDB.previsiones, async () => {
     const tx = await bovedaDB.transacciones.get(id);
     if (!tx || tx.id == null || tx.eliminado) return;
 
@@ -182,6 +183,8 @@ export async function borrarTransaccion(id: number) {
       eliminado: true,
       last_updated: new Date().toISOString(),
     });
+    // Si había cumplido una previsión, vuelve a quedar pendiente (y a contar en el saldo estimado).
+    await reabrirPrevisionDe(tx);
   });
 }
 
@@ -396,7 +399,7 @@ export async function cobrarSueldo(
 
       const m = Math.abs(monto);
       await bovedaDB.cuentas.update(cuenta.id, { saldo: cuenta.saldo + m });
-      await bovedaDB.transacciones.add({
+      const txId = await bovedaDB.transacciones.add({
         cuenta_id: cuenta.id,
         tipo: "ingreso",
         monto: m,
@@ -405,7 +408,7 @@ export async function cobrarSueldo(
         descripcion: "Cobro de sueldo",
         fecha: new Date().toISOString(),
       });
-      await conciliarPrevision({ tipo: "ingreso", moneda: cuenta.moneda, monto: m });
+      await conciliarPrevision({ tipo: "ingreso", moneda: cuenta.moneda, monto: m }, Number(txId));
 
       return { moneda: cuenta.moneda, monto: m };
     },
@@ -444,7 +447,7 @@ export async function cobrarIngresoExtra(
 
       const m = Math.abs(monto);
       await bovedaDB.cuentas.update(cuenta.id, { saldo: cuenta.saldo + m });
-      await bovedaDB.transacciones.add({
+      const txId = await bovedaDB.transacciones.add({
         cuenta_id: cuenta.id,
         tipo: "ingreso",
         monto: m,
@@ -453,7 +456,7 @@ export async function cobrarIngresoExtra(
         descripcion: descripcion?.trim() || categoria,
         fecha: new Date().toISOString(),
       });
-      await conciliarPrevision({ tipo: "ingreso", moneda: cuenta.moneda, monto: m });
+      await conciliarPrevision({ tipo: "ingreso", moneda: cuenta.moneda, monto: m }, Number(txId));
 
       return { moneda: cuenta.moneda, monto: m };
     },
@@ -1237,6 +1240,7 @@ export async function deshacerDevolucionPrestamo(prestamo_id: number, indice: nu
     bovedaDB.prestamos,
     bovedaDB.cuentas,
     bovedaDB.transacciones,
+    bovedaDB.previsiones,
     async () => {
       const prestamo = await bovedaDB.prestamos.get(prestamo_id);
       const devolucion = prestamo?.devoluciones?.[indice];

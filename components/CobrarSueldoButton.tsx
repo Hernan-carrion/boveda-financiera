@@ -118,15 +118,21 @@ export default function CobrarSueldoButton() {
       >
         {cobrando ? "Acreditando…" : "Cobrar"}
       </button>
-      {hoy && hoy.montoTurno && hoy.falta > 0 ? (
+      {hoy && hoy.montoTurno && hoy.turnos && hoy.falta > 0 && (hoy.turnosCobrados ?? 0) < hoy.turnos ? (
         <button
           type="button"
           onClick={() => cobrar(Math.min(hoy.falta, hoy.montoTurno as number))}
           disabled={cobrando}
           className={btnGhostCls}
         >
-          Cobrar 1 turno ({formatMoneda(Math.min(hoy.falta, hoy.montoTurno), "ARS")})
+          Cobrar turno {(hoy.turnosCobrados ?? 0) + 1} de {hoy.turnos} ({formatMoneda(Math.min(hoy.falta, hoy.montoTurno), "ARS")})
         </button>
+      ) : null}
+      {hoy && hoy.montoTurno && hoy.turnos ? (
+        <p className="basis-full text-xs text-subtle">
+          Hoy: {hoy.turnos} {hoy.turnos === 1 ? "turno" : "turnos"} de {formatMoneda(hoy.montoTurno, "ARS")} · cobrados{" "}
+          {hoy.turnosCobrados ?? 0} de {hoy.turnos}
+        </p>
       ) : null}
       {hoy?.conArrastre && <SaldoSueldo saldo={hoy.saldo} className="basis-full text-xs text-subtle" />}
       <span className="basis-full text-xs text-subtle">

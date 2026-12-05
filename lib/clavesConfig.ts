@@ -15,3 +15,5 @@ export const CLAVE_SUELDO_FERIADOS_TRABAJADOS = "sueldo_diario_feriados_trabajad
 export const CLAVE_PUSH_ALERTA_SALDO = "push_alerta_saldo";
 /** "0" apaga el aviso push del cierre del día (por defecto prendido). */
 export const CLAVE_PUSH_CIERRE_DIA = "push_cierre_dia";
+/** Ajuste (número, + a favor) que fija el saldo del sueldo a un valor dado: se suma a lo calculado por días y cobros. */
+export const CLAVE_SUELDO_AJUSTE = "sueldo_diario_ajuste";

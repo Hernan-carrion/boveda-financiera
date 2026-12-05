@@ -83,6 +83,8 @@ export interface ConfigSueldoDiario {
    * lo cobrado de más hace descontar al día siguiente y lo cobrado de menos se suma.
    */
   arrastreDesde?: string;
+  /** Ajuste que fija el saldo a un valor dado (+ a favor): se suma al saldo calculado por días y cobros. */
+  ajuste?: number;
 }
 
 export interface Ocurrencia {
@@ -376,7 +378,7 @@ export function arrastreSueldo(
   }
   let cobrado = 0;
   for (const [f, m] of Object.entries(cobrados)) if (f >= desde && f < hasta) cobrado += m;
-  return Math.round((devengado - cobrado) * 100) / 100;
+  return Math.round((devengado - cobrado + (config.ajuste ?? 0)) * 100) / 100;
 }
 
 /**
@@ -703,6 +705,10 @@ export interface SueldoDeHoy {
   falta: number;
   /** Lo que vale un turno, para cobrar de a medio día (si está configurado). */
   montoTurno?: number;
+  /** Turnos que corresponden hoy (2 = día completo, 1 = medio turno). Sólo con `montoTurno`. */
+  turnos?: number;
+  /** Turnos de hoy ya cobrados (lo cobrado hoy dividido por el valor del turno, sin pasar de `turnos`). */
+  turnosCobrados?: number;
 }
 
 /**
@@ -735,7 +741,13 @@ export function sueldoDeHoy(
     arrastre,
     saldo: cfg?.arrastreDesde ? saldoSueldo(cfg, hoy, cobrados) : 0,
     falta: Math.max(0, Math.round((previsto + arrastre - cobrado) * 100) / 100),
-    ...(cfg?.montoTurno ? { montoTurno: cfg.montoTurno } : {}),
+    ...(cfg?.montoTurno
+      ? {
+          montoTurno: cfg.montoTurno,
+          turnos: Math.round(previsto / cfg.montoTurno),
+          turnosCobrados: Math.min(Math.round(previsto / cfg.montoTurno), Math.floor(cobrado / cfg.montoTurno)),
+        }
+      : {}),
   };
 }
 

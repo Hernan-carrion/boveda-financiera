@@ -32,7 +32,7 @@ import CuentaNube from "@/components/CuentaNube";
 import SeguridadSection from "@/components/SeguridadSection";
 import Interruptor from "@/components/Interruptor";
 import { CLAVE_PUSH_ALERTA_SALDO, CLAVE_PUSH_CIERRE_DIA } from "@/lib/clavesConfig";
-import { getSueldoDiarioConfig, setArrastreSueldo } from "@/lib/sueldoDiario";
+import { fijarSaldoSueldo, getSueldoDiarioConfig, setArrastreSueldo } from "@/lib/sueldoDiario";
 import ImportarExtracto from "@/components/ImportarExtracto";
 import { activarPush, desactivarPush, estadoPush, pushSupported, type EstadoPush } from "@/lib/push";
 import {
@@ -370,8 +370,66 @@ function ArrastreSueldoSwitch() {
           }
         }}
       />
+      <FijarSaldoSueldo />
       {msg && <p className="text-xs text-zinc-400">{msg}</p>}
     </div>
+  );
+}
+
+/** Arrancar con un saldo que ya traés (ej: te deben $8.550): contando hoy como cobrado. */
+function FijarSaldoSueldo() {
+  const [valor, setValor] = useState("");
+  const [sentido, setSentido] = useState<"favor" | "contra">("favor");
+  const [msg, setMsg] = useState<string | null>(null);
+
+  async function fijar(e: React.FormEvent) {
+    e.preventDefault();
+    const n = Number(valor);
+    if (!(n >= 0) || valor === "") {
+      setMsg("Escribí el monto del saldo (0 o más).");
+      return;
+    }
+    try {
+      await fijarSaldoSueldo(sentido === "favor" ? n : -n);
+      setMsg(`Saldo fijado: ${sentido === "favor" ? "a tu favor" : "en tu contra"} ${formatMoneda(n, "ARS")}, contando hoy.`);
+      setValor("");
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : "No se pudo fijar el saldo.");
+    }
+  }
+
+  return (
+    <form onSubmit={fijar} className="flex flex-col gap-2 rounded-lg border border-line p-3">
+      <p className="text-xs text-zinc-400">
+        ¿Ya venías con una diferencia? Fijá el saldo del sueldo <strong>contando hoy</strong> (lo de hoy se da por
+        cobrado); desde ahí se sigue sumando y restando solo. Prende la cuenta si estaba apagada.
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <input
+          type="number"
+          min={0}
+          step="0.01"
+          className={`${inputCls} w-36`}
+          placeholder="Ej: 8550"
+          aria-label="Saldo del sueldo"
+          value={valor}
+          onChange={(e) => setValor(e.target.value)}
+        />
+        <select
+          className={inputCls + " w-44"}
+          aria-label="Sentido del saldo"
+          value={sentido}
+          onChange={(e) => setSentido(e.target.value as "favor" | "contra")}
+        >
+          <option value="favor">A mi favor (me deben)</option>
+          <option value="contra">En mi contra (cobré de más)</option>
+        </select>
+        <button type="submit" className={btnCls}>
+          Fijar saldo
+        </button>
+      </div>
+      {msg && <p className="text-xs text-zinc-400">{msg}</p>}
+    </form>
   );
 }
 

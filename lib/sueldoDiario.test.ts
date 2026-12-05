@@ -3,9 +3,11 @@ import { beforeEach, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { bovedaDB } from "./db";
 import { marcarDiaTrabajado } from "./actions";
+import { saldoSueldo } from "./previsiones";
 import { setTarifaTurnoCompleto } from "./config";
 import {
   alternarDiaSinSueldo,
+  fijarSaldoSueldo,
   getSueldoDiarioConfig,
   inicioCobrosSueldo,
   setArrastreSueldo,
@@ -196,5 +198,33 @@ describe("días marcados en la Cuenta sueldo llegan a la config del calendario",
     await marcarDiaTrabajado("2026-12-10", "completo");
     await setTarifaTurnoCompleto(99000);
     assert.equal((await getSueldoDiarioConfig()).diasMarcados?.["2026-12-10"], 40000);
+  });
+});
+
+describe("fijarSaldoSueldo", () => {
+  const hoyDia = new Date(2026, 11, 10, 15);
+
+  test("fijar 8550 a favor contando hoy: el saldo queda en 8550 y prende el arrastre", async () => {
+    await fijarSaldoSueldo(8550, hoyDia);
+    const cfg = await getSueldoDiarioConfig();
+    assert.equal(cfg.arrastreDesde, "2026-12-10");
+    assert.equal(saldoSueldo(cfg, hoyDia, {}), 8550);
+  });
+
+  test("fijar un saldo en contra queda negativo", async () => {
+    await fijarSaldoSueldo(-3000, hoyDia);
+    assert.equal(saldoSueldo(await getSueldoDiarioConfig(), hoyDia, {}), -3000);
+  });
+
+  test("fijar dos veces no acumula: manda el último valor", async () => {
+    await fijarSaldoSueldo(8550, hoyDia);
+    await fijarSaldoSueldo(1000, hoyDia);
+    assert.equal(saldoSueldo(await getSueldoDiarioConfig(), hoyDia, {}), 1000);
+  });
+
+  test("apagar el arrastre borra el ajuste", async () => {
+    await fijarSaldoSueldo(8550, hoyDia);
+    await setArrastreSueldo(false);
+    assert.equal((await getSueldoDiarioConfig()).ajuste ?? 0, 0);
   });
 });

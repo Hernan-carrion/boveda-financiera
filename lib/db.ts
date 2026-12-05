@@ -174,6 +174,8 @@ export interface Presupuesto extends Sincronizable {
   monto_limite: number;
   moneda: Moneda;
   mes: string; // "yyyy-MM"
+  /** Borrado lógico: la sync sólo hace upsert, un borrado físico lo resucita otro dispositivo. */
+  eliminado?: boolean;
 }
 
 /** Gasto recurrente que se cobra solo cada mes (Netflix, gym, alquiler…). */
@@ -213,6 +215,8 @@ export interface MetaAhorro extends Sincronizable {
   monto_objetivo: number;
   moneda: Moneda;
   color_hex: string;
+  /** Borrado lógico (ver `Presupuesto.eliminado`). */
+  eliminado?: boolean;
 }
 
 /** Pares clave/valor de configuración (ej: cotización manual del dólar). */

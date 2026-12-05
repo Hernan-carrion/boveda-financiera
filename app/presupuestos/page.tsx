@@ -6,6 +6,7 @@ import { Plus, Target, Trash2 } from "lucide-react";
 import { bovedaDB, type Moneda } from "@/lib/db";
 import { CATEGORIAS_EGRESO } from "@/lib/categorizer";
 import { calcularAvances } from "@/lib/presupuestos";
+import { borrarPresupuesto, guardarPresupuesto } from "@/lib/presupuestosActions";
 import { formatMoneda, periodoActual, cn } from "@/lib/utils";
 import { ProgressBar } from "@/components/ProgressBar";
 import { Card, SectionTitle, Field, EmptyState, inputCls, btnCls, PageHeader, LoadingState } from "@/components/ui";
@@ -90,10 +91,7 @@ export default function PresupuestosPage() {
                     </span>
                     <button
                       type="button"
-                      onClick={() =>
-                        a.presupuesto.id != null &&
-                        bovedaDB.presupuestos.delete(a.presupuesto.id)
-                      }
+                      onClick={() => a.presupuesto.id != null && void borrarPresupuesto(a.presupuesto.id)}
                       className="text-subtle transition-colors hover:text-red-400"
                       aria-label="Borrar presupuesto"
                     >
@@ -129,27 +127,8 @@ function NuevoPresupuestoForm({ mesActual }: { mesActual: string }) {
       setMsg("Poné un límite mayor a 0.");
       return;
     }
-    const yaExiste = await bovedaDB.presupuestos
-      .filter(
-        (p) => p.categoria === categoria && p.mes === mes && p.moneda === moneda,
-      )
-      .first();
-    if (yaExiste?.id != null) {
-      await bovedaDB.presupuestos.update(yaExiste.id, {
-        monto_limite: monto,
-        last_updated: new Date().toISOString(),
-      });
-      setMsg("Presupuesto actualizado ✓");
-    } else {
-      await bovedaDB.presupuestos.add({
-        categoria,
-        monto_limite: monto,
-        moneda,
-        mes,
-        last_updated: new Date().toISOString(),
-      });
-      setMsg("Presupuesto creado ✓");
-    }
+    const r = await guardarPresupuesto({ categoria, monto_limite: monto, moneda, mes });
+    setMsg(r === "creado" ? "Presupuesto creado ✓" : "Presupuesto actualizado ✓");
     setLimite("");
   }
 

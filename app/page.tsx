@@ -76,7 +76,7 @@ export default function DashboardPage() {
     [],
   );
   const cotizacion = useLiveQuery(() => getCotizacionUSD(), []);
-  const presupuestos = useLiveQuery(() => bovedaDB.presupuestos.toArray(), []);
+  const presupuestos = useLiveQuery(() => bovedaDB.presupuestos.filter((p) => !p.eliminado).toArray(), []);
   const transacciones = useLiveQuery(
     () =>
       bovedaDB.transacciones

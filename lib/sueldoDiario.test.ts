@@ -6,6 +6,8 @@ import { setTarifaTurnoCompleto } from "./config";
 import {
   alternarDiaSinSueldo,
   getSueldoDiarioConfig,
+  inicioCobrosSueldo,
+  setArrastreSueldo,
   setSueldoDomingos,
 } from "./sueldoDiario";
 import { vaciarLocalStorage } from "./test-support/entorno";
@@ -142,5 +144,39 @@ describe("alternarDiaSinSueldo en un feriado", () => {
     await alternarDiaSinSueldo("2026-12-08", hoy);
     const fila = await bovedaDB.configuracion.where("clave").equals("sueldo_diario_feriados_trabajados").first();
     assert.ok(fila?.last_updated);
+  });
+});
+
+describe("arrastre del sueldo (configuración)", () => {
+  test("viene apagado y trae el valor de un turno (la mitad de la tarifa por defecto)", async () => {
+    const c = await getSueldoDiarioConfig();
+    assert.equal(c.arrastreDesde, undefined);
+    assert.equal(c.montoTurno, 20000);
+  });
+
+  test("al prenderlo guarda desde cuándo y al apagarlo lo borra", async () => {
+    await setArrastreSueldo(true, "2026-12-10");
+    assert.equal((await getSueldoDiarioConfig()).arrastreDesde, "2026-12-10");
+    await setArrastreSueldo(false);
+    assert.equal((await getSueldoDiarioConfig()).arrastreDesde, undefined);
+  });
+
+  test("una fecha inválida no se guarda", async () => {
+    await assert.rejects(setArrastreSueldo(true, "2026-13-40"), /fecha no es válida/);
+    assert.equal((await getSueldoDiarioConfig()).arrastreDesde, undefined);
+  });
+
+  test("inicioCobrosSueldo: hoy sin arrastre, y el inicio del arrastre si es anterior", async () => {
+    const base = await getSueldoDiarioConfig();
+    const hoyDia = new Date(2026, 11, 11, 15);
+    assert.equal(inicioCobrosSueldo(base, hoyDia), new Date(2026, 11, 11).toISOString());
+    assert.equal(
+      inicioCobrosSueldo({ ...base, arrastreDesde: "2026-12-05" }, hoyDia),
+      new Date(2026, 11, 5).toISOString(),
+    );
+    assert.equal(
+      inicioCobrosSueldo({ ...base, arrastreDesde: "2026-12-20" }, hoyDia),
+      new Date(2026, 11, 11).toISOString(),
+    );
   });
 });

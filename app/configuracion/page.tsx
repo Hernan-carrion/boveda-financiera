@@ -26,11 +26,12 @@ import {
   getCotizacionAuto,
   setCotizacionAuto,
 } from "@/lib/cotizacionAuto";
-import Interruptor from "@/components/Interruptor";
 import { pushToCloud, pullFromCloud } from "@/lib/syncService";
 import { supabaseEnabled } from "@/lib/supabase";
 import CuentaNube from "@/components/CuentaNube";
 import SeguridadSection from "@/components/SeguridadSection";
+import Interruptor from "@/components/Interruptor";
+import { getSueldoDiarioConfig, setArrastreSueldo } from "@/lib/sueldoDiario";
 import ImportarExtracto from "@/components/ImportarExtracto";
 import { activarPush, desactivarPush, estadoPush, pushSupported, type EstadoPush } from "@/lib/push";
 import {
@@ -341,6 +342,36 @@ function SueldoSection() {
   );
 }
 
+/** Cuenta corriente del sueldo diario: lo cobrado de más o de menos pasa al día siguiente. */
+function ArrastreSueldoSwitch() {
+  const desde = useLiveQuery(async () => (await getSueldoDiarioConfig()).arrastreDesde ?? "", []);
+  const [msg, setMsg] = useState<string | null>(null);
+
+  return (
+    <div className="flex flex-col gap-2">
+      <Interruptor
+        activo={!!desde}
+        disabled={desde === undefined}
+        titulo="Llevar la cuenta del sueldo entre días"
+        detalle={
+          desde
+            ? `Activo desde el ${desde}. Cobrás de más: se descuenta al día siguiente. Cobrás de menos: se suma.`
+            : "Cada día son dos turnos. Si cobrás de más queda saldo en contra para el día siguiente; si cobrás de menos, lo que falta se acumula."
+        }
+        onCambiar={async (v) => {
+          try {
+            await setArrastreSueldo(v);
+            setMsg(v ? "Listo: se cuenta desde hoy (lo cobrado hoy ya entra)." : "Arrastre apagado.");
+          } catch (err) {
+            setMsg(err instanceof Error ? err.message : "No se pudo cambiar.");
+          }
+        }}
+      />
+      {msg && <p className="text-xs text-zinc-400">{msg}</p>}
+    </div>
+  );
+}
+
 function TarifasTurnoSection() {
   const tarifas = useLiveQuery(() => getTarifasTurno(), []);
   const [medio, setMedio] = useState("");
@@ -386,6 +417,7 @@ function TarifasTurnoSection() {
             </span>
           </p>
         </div>
+        <ArrastreSueldoSwitch />
         <form onSubmit={guardar} className="grid gap-3 sm:grid-cols-3">
           <Field label="Medio turno">
             <input

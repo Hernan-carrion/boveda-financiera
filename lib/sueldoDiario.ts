@@ -1,6 +1,7 @@
 import { getConfig, getTarifasTurno, setConfig } from "./config";
 import {
   bovedaDB,
+  CLAVE_SUELDO_ARRASTRE_DESDE,
   CLAVE_SUELDO_DIAS_LIBRES,
   CLAVE_SUELDO_DOMINGOS,
   CLAVE_SUELDO_FERIADOS_TRABAJADOS,
@@ -37,11 +38,12 @@ function leerDiasLibres(raw: string | undefined): string[] {
 
 /** Monto por día (la tarifa de turno completo), domingos, días sin sueldo y feriados. */
 export async function getSueldoDiarioConfig(): Promise<ConfigSueldoDiario> {
-  const [tarifas, domingos, libres, trabajados] = await Promise.all([
+  const [tarifas, domingos, libres, trabajados, arrastre] = await Promise.all([
     getTarifasTurno(),
     getConfig(CLAVE_SUELDO_DOMINGOS),
     getConfig(CLAVE_SUELDO_DIAS_LIBRES),
     getConfig(CLAVE_SUELDO_FERIADOS_TRABAJADOS),
+    getConfig(CLAVE_SUELDO_ARRASTRE_DESDE),
   ]);
   return {
     monto: tarifas.completo,
@@ -49,7 +51,30 @@ export async function getSueldoDiarioConfig(): Promise<ConfigSueldoDiario> {
     diasLibres: leerDiasLibres(libres),
     feriados: Object.keys(FERIADOS),
     feriadosTrabajados: leerDiasLibres(trabajados),
+    montoTurno: tarifas.medio,
+    arrastreDesde: arrastre && esFechaValida(arrastre) ? arrastre : undefined,
   };
+}
+
+/**
+ * Prende o apaga el arrastre del sueldo. Al prenderlo la cuenta empieza en
+ * `desde` (por defecto hoy): lo cobrado desde ese día cuenta, lo anterior no.
+ */
+export async function setArrastreSueldo(activo: boolean, desde: string = fechaDeHoy()): Promise<void> {
+  if (activo && !esFechaValida(desde)) throw new Error("La fecha no es válida.");
+  await setConfig(CLAVE_SUELDO_ARRASTRE_DESDE, activo ? desde : "");
+}
+
+function fechaDeHoy(): string {
+  const h = new Date();
+  return fechaIso(h.getFullYear(), h.getMonth(), h.getDate());
+}
+
+/** Desde cuándo hay que leer los cobros de sueldo: hoy, o el inicio del arrastre si es anterior. */
+export function inicioCobrosSueldo(config: ConfigSueldoDiario, hoy: Date = new Date()): string {
+  const inicioDelDia = new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate());
+  const a = config.arrastreDesde ? new Date(config.arrastreDesde + "T00:00:00") : null;
+  return (a && !Number.isNaN(a.getTime()) && a < inicioDelDia ? a : inicioDelDia).toISOString();
 }
 
 /** Si los domingos también suman sueldo (por defecto sí). */

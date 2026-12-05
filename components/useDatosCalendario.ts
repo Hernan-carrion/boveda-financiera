@@ -5,7 +5,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { bovedaDB, type Cuenta } from "@/lib/db";
 import { FERIADOS } from "@/lib/feriados";
 import { sueldoCobradoPorDia, type DatosCalendario } from "@/lib/previsiones";
-import { getSueldoDiarioConfig } from "@/lib/sueldoDiario";
+import { getSueldoDiarioConfig, inicioCobrosSueldo } from "@/lib/sueldoDiario";
 
 /**
  * Todo lo que el calendario necesita para proyectar el saldo (previsiones,
@@ -21,8 +21,9 @@ export function useDatosCalendario(): { datos?: DatosCalendario; cuentas?: Cuent
   const sueldoDiario = useLiveQuery(() => getSueldoDiarioConfig(), []);
   const cobrado = useLiveQuery(async () => {
     const hoy = new Date();
-    const inicioDelDia = new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate()).toISOString();
-    return sueldoCobradoPorDia(await bovedaDB.transacciones.filter((t) => t.fecha >= inicioDelDia).toArray());
+    // Con arrastre hace falta todo lo cobrado desde que empezó; si no, sólo lo de hoy.
+    const desde = inicioCobrosSueldo(await getSueldoDiarioConfig(), hoy);
+    return sueldoCobradoPorDia(await bovedaDB.transacciones.filter((t) => t.fecha >= desde).toArray());
   }, []);
 
   const datos = useMemo<DatosCalendario | undefined>(() => {

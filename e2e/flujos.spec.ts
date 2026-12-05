@@ -59,4 +59,24 @@ test.describe("flujos críticos", () => {
     await expect(page.getByRole("heading", { name: "Huella bloqueada" })).toBeHidden();
     await expect(page.getByText("Copias automáticas")).toBeVisible();
   });
+
+  test("sueldo diario: lo cobrado de más hoy se descuenta mañana", async ({ page }) => {
+    await page.clock.install({ time: new Date("2026-12-10T15:00:00") });
+    await page.goto("/configuracion");
+    await page.getByRole("switch", { name: /Llevar la cuenta del sueldo entre días/ }).click();
+    await expect(page.getByText(/se cuenta desde hoy/)).toBeVisible();
+
+    // Hoy corresponden 40.000 (dos turnos de 20.000) y se retiran 60.000.
+    await page.goto("/");
+    await page.getByPlaceholder("Monto").fill("60000");
+    await page.getByRole("button", { name: "Cobrar", exact: true }).click();
+    await expect(page.getByText(/Sueldo acreditado a Mercado Pago/)).toBeVisible();
+
+    // Mañana: queda el saldo en contra y corresponden 20.000.
+    await page.clock.setFixedTime(new Date("2026-12-11T15:00:00"));
+    await page.reload();
+    await expect(page.getByText(/Cobraste .* de más en días anteriores/)).toBeVisible();
+    await expect(page.getByPlaceholder("Monto")).toHaveValue("20000");
+    await expect(page.getByRole("button", { name: /Cobrar 1 turno/ })).toBeVisible();
+  });
 });

@@ -1,12 +1,14 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { usePathname } from "next/navigation";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { supabaseEnabled } from "@/lib/supabase";
 import { obtenerSesion } from "@/lib/sesion";
 import {
   clavePorUsuario,
+  debePedirCuenta,
   duenoDeDatosPrevios,
   fijarUsuarioActivo,
   requiereCambioDeBase,
@@ -14,6 +16,7 @@ import {
 } from "@/lib/usuarioLocal";
 import { datosPreviosDelDispositivo, moverDatosPrevios, type ResumenDatosPrevios } from "@/lib/datosPrevios";
 import { btnCls, btnGhostCls } from "@/components/ui";
+import CuentaNube from "@/components/CuentaNube";
 
 const CLAVE_IGNORADOS = "huella_datos_previos_ignorados";
 
@@ -28,6 +31,9 @@ const CLAVE_IGNORADOS = "huella_datos_previos_ignorados";
  */
 export default function GuardiaUsuario({ children }: { children: React.ReactNode }) {
   const [listo, setListo] = useState(!supabaseEnabled);
+  const [pedirCuenta, setPedirCuenta] = useState(false);
+  const ruta = usePathname();
+  const enPantallaDeAcceso = /\/acceso\/?$/.test(ruta ?? "");
 
   useEffect(() => {
     if (!supabaseEnabled) return;
@@ -40,20 +46,44 @@ export default function GuardiaUsuario({ children }: { children: React.ReactNode
           window.location.reload();
           return;
         }
-        if (vivo) setListo(true);
+        if (!vivo) return;
+        setPedirCuenta(
+          debePedirCuenta({
+            nubeConfigurada: supabaseEnabled,
+            tieneSesion: Boolean(uid),
+            hayUsuarioPrevio: usuarioActivo() !== null,
+            enLinea: navigator.onLine,
+            enPantallaDeAcceso,
+          }),
+        );
+        setListo(true);
       })
       .catch(() => vivo && setListo(true));
     return () => {
       vivo = false;
     };
-  }, []);
+  }, [enPantallaDeAcceso]);
 
   if (!listo) return null;
+  if (pedirCuenta) return <PantallaDeCuenta />;
   return (
     <>
       <OfertaDatosPrevios />
       {children}
     </>
+  );
+}
+
+function PantallaDeCuenta() {
+  return (
+    <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center gap-4 px-4 py-10">
+      <h1 className="text-2xl font-semibold">Huella</h1>
+      <p className="text-sm text-zinc-400">
+        Entrá con tu cuenta o creá una: tus datos quedan guardados a tu nombre y nadie más los ve. Si te olvidás la
+        contraseña, te mandamos un enlace al email para elegir otra.
+      </p>
+      <CuentaNube />
+    </main>
   );
 }
 

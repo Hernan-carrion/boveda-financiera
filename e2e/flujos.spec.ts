@@ -217,4 +217,23 @@ test.describe("flujos críticos", () => {
     await page.reload();
     await expect(page.getByText("1234 dato del primero")).toBeVisible();
   });
+
+  test("pantalla de acceso: crear cuenta, recuperar contraseña y enlaces vencidos", async ({ page }) => {
+    await page.goto("/acceso/");
+    await expect(page.getByText("Iniciá sesión.")).toBeVisible();
+
+    await page.getByRole("button", { name: "Crear una cuenta" }).click();
+    await expect(page.getByText("Creá tu cuenta.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Crear cuenta" })).toBeVisible();
+
+    await page.getByRole("button", { name: "Ya tengo cuenta" }).click();
+    await page.getByRole("button", { name: "Olvidé mi contraseña" }).click();
+    await expect(page.getByRole("button", { name: "Enviar enlace" })).toBeVisible();
+
+    // Un enlace de correo vencido da un mensaje claro y no deja tokens en la URL.
+    await page.goto("/");
+    await page.goto("/acceso/#error=access_denied&error_description=Email+link+is+invalid+or+has+expired");
+    await expect(page.getByText(/El enlace venció/)).toBeVisible();
+    expect(page.url()).not.toContain("error");
+  });
 });

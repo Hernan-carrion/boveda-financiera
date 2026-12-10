@@ -32,6 +32,30 @@ export interface FilasServidor {
   dias_trabajados: DiaTrabajado[];
 }
 
+/** Suscripción push tal como se guarda en `push_subscriptions`. */
+export interface SuscripcionPush {
+  id: number;
+  user_id: string;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+}
+
+/**
+ * Agrupa las suscripciones por usuario: cada aviso se calcula con los datos de
+ * UN usuario y se manda sólo a SUS dispositivos. El servidor usa la service
+ * role (ve las filas de todos), así que esta separación es la que evita que un
+ * usuario reciba datos de otro.
+ */
+export function agruparSuscripcionesPorUsuario(subs: SuscripcionPush[]): Map<string, SuscripcionPush[]> {
+  const porUsuario = new Map<string, SuscripcionPush[]>();
+  for (const sub of subs) {
+    if (!sub.user_id) continue;
+    porUsuario.set(sub.user_id, [...(porUsuario.get(sub.user_id) ?? []), sub]);
+  }
+  return porUsuario;
+}
+
 export interface Aviso {
   title: string;
   body: string;

@@ -33,6 +33,7 @@ webpush.setVapidDetails(
 
 interface Recordatorio {
   id: number;
+  user_id: string;
   titulo: string;
   fecha: string; // yyyy-MM-dd
   repetir: "ninguna" | "mensual" | "anual";
@@ -46,6 +47,7 @@ interface Recordatorio {
 
 interface PushSubscriptionRow {
   id: number;
+  user_id: string;
   endpoint: string;
   p256dh: string;
   auth: string;
@@ -116,7 +118,7 @@ Deno.serve(async () => {
 
   const { data: recordatorios, error: errRec } = await supabase
     .from("recordatorios")
-    .select("id, titulo, fecha, repetir, dias_aviso, activo, eliminado, ultimo_push_fecha, dia_ancla")
+    .select("id, user_id, titulo, fecha, repetir, dias_aviso, activo, eliminado, ultimo_push_fecha, dia_ancla")
     .eq("activo", true)
     .or("eliminado.is.null,eliminado.eq.false")
     .returns<Recordatorio[]>();
@@ -125,7 +127,8 @@ Deno.serve(async () => {
     return new Response(JSON.stringify({ ok: false, error: errRec.message }), { status: 500 });
   }
 
-  const paraAvisar: { id: number; titulo: string; fechaVigente: string }[] = [];
+  // Cada recordatorio se avisa SÓLO a los dispositivos de su dueño.
+  const paraAvisar: { id: number; user_id: string; titulo: string; fechaVigente: string }[] = [];
 
   for (const r of recordatorios ?? []) {
     const ancla = diaAnclaVigente(r.fecha, r.dia_ancla);
@@ -145,11 +148,13 @@ Deno.serve(async () => {
           ultimo_push_fecha: corresponde ? fechaVigente : r.ultimo_push_fecha,
           last_updated: new Date().toISOString(),
         })
-        .eq("id", r.id);
+        // Los ids se repiten entre usuarios: la fila es (user_id, id).
+        .eq("id", r.id)
+        .eq("user_id", r.user_id);
     }
 
     if (corresponde && !yaAvisado) {
-      paraAvisar.push({ id: r.id, titulo: r.titulo, fechaVigente });
+      paraAvisar.push({ id: r.id, user_id: r.user_id, titulo: r.titulo, fechaVigente });
     }
   }
 
@@ -159,7 +164,7 @@ Deno.serve(async () => {
 
   const { data: subs, error: errSubs } = await supabase
     .from("push_subscriptions")
-    .select("id, endpoint, p256dh, auth")
+    .select("id, user_id, endpoint, p256dh, auth")
     .returns<PushSubscriptionRow[]>();
 
   if (errSubs) {
@@ -173,7 +178,7 @@ Deno.serve(async () => {
       keys: { p256dh: sub.p256dh, auth: sub.auth },
     };
 
-    for (const r of paraAvisar) {
+    for (const r of paraAvisar.filter((p) => p.user_id === sub.user_id)) {
       const payload = JSON.stringify({
         title: "👣 Huella",
         body: r.titulo,
@@ -186,7 +191,7 @@ Deno.serve(async () => {
         const status = (err as { statusCode?: number }).statusCode;
         if (status === 404 || status === 410) {
           // Suscripción vencida/inválida — se borra para no reintentar en vano.
-          await supabase.from("push_subscriptions").delete().eq("id", sub.id);
+          await supabase.from("push_subscriptions").delete().eq("id", sub.id).eq("user_id", sub.user_id);
         }
       }
     }

@@ -1,6 +1,9 @@
 // Supabase Edge Function: send-alertas (FUENTE — no se despliega tal cual).
 //
 // Manda por Web Push dos avisos a todos los dispositivos suscriptos:
+// Cada usuario recibe SÓLO el aviso calculado con sus propios datos, en sus
+// propios dispositivos (ver agruparSuscripcionesPorUsuario).
+//
 //   { "tipo": "alerta" } → "Saldo en riesgo", sólo si el saldo estimado del mes
 //                          llega a negativo (cron: 8:00 de Argentina).
 //   { "tipo": "cierre" } → "Cierre del día": lo gastado hoy y lo previsto sin
@@ -21,20 +24,15 @@ import {
   avisoSaldoEnRiesgo,
   desdeMovimientos,
   type Aviso,
+  agruparSuscripcionesPorUsuario,
   type FilasServidor,
+  type SuscripcionPush,
 } from "../../../lib/alertasPush.ts";
 
 declare const Deno: {
   env: { get: (k: string) => string | undefined };
   serve: (h: (req: Request) => Promise<Response>) => void;
 };
-
-interface PushSubscriptionRow {
-  id: number;
-  endpoint: string;
-  p256dh: string;
-  auth: string;
-}
 
 /** Base de las rutas en GitHub Pages. */
 const BASE_APP = "/boveda-financiera";
@@ -64,32 +62,33 @@ Deno.serve(async (req) => {
   const supabase = createClient(SUPABASE_URL, SERVICE_KEY, { auth: { persistSession: false } });
   const ahora = Date.now();
 
-  const leer = async (tabla: string, desdeFecha?: string) => {
-    const q = supabase.from(tabla).select("*");
-    const { data, error } = await (desdeFecha ? q.gte("fecha", desdeFecha) : q);
+  const leer = async (tabla: string, usuario?: string, desdeFecha?: string) => {
+    let q = supabase.from(tabla).select("*");
+    if (usuario) q = q.eq("user_id", usuario);
+    if (desdeFecha) q = q.gte("fecha", desdeFecha);
+    const { data, error } = await q;
     if (error) throw new Error(`${tabla}: ${error.message}`);
     return data ?? [];
   };
 
-  try {
-    const configuracion = await leer("configuracion");
+  /** Calcula y manda el aviso de UN usuario a SUS dispositivos. Devuelve el título o null si no hay aviso. */
+  const avisarUsuario = async (usuario: string, subs: SuscripcionPush[]) => {
+    const configuracion = await leer("configuracion", usuario);
     const desde = desdeMovimientos(configuracion, ahora);
     const filas: FilasServidor = {
       configuracion,
-      cuentas: await leer("cuentas"),
-      transacciones: await leer("transacciones", desde),
-      previsiones: await leer("previsiones"),
-      suscripciones: await leer("suscripciones"),
-      tarjetas: await leer("tarjetas"),
-      deudas_tarjetas: await leer("deudas_tarjetas"),
-      dias_trabajados: await leer("dias_trabajados"),
+      cuentas: await leer("cuentas", usuario),
+      transacciones: await leer("transacciones", usuario, desde),
+      previsiones: await leer("previsiones", usuario),
+      suscripciones: await leer("suscripciones", usuario),
+      tarjetas: await leer("tarjetas", usuario),
+      deudas_tarjetas: await leer("deudas_tarjetas", usuario),
+      dias_trabajados: await leer("dias_trabajados", usuario),
     };
-
     const contexto = armarContexto(filas, ahora);
     const aviso: Aviso | null = tipo === "alerta" ? avisoSaldoEnRiesgo(contexto) : avisoCierreDelDia(contexto);
-    if (!aviso) return json({ ok: true, enviado: false });
+    if (!aviso) return { aviso: null, enviados: 0 };
 
-    const subs = (await leer("push_subscriptions")) as PushSubscriptionRow[];
     const payload = JSON.stringify({ title: aviso.title, body: aviso.body, url: BASE_APP + aviso.url });
     let enviados = 0;
     for (const sub of subs) {
@@ -98,10 +97,32 @@ Deno.serve(async (req) => {
         enviados += 1;
       } catch (err) {
         const status = (err as { statusCode?: number }).statusCode;
-        if (status === 404 || status === 410) await supabase.from("push_subscriptions").delete().eq("id", sub.id);
+        if (status === 404 || status === 410) {
+          await supabase.from("push_subscriptions").delete().eq("id", sub.id).eq("user_id", usuario);
+        }
       }
     }
-    return json({ ok: true, enviado: true, dispositivos: enviados, aviso: aviso.title });
+    return { aviso, enviados };
+  };
+
+  try {
+    const suscripciones = (await leer("push_subscriptions")) as SuscripcionPush[];
+    let usuarios = 0;
+    let dispositivos = 0;
+    let fallidos = 0;
+    for (const [usuario, subs] of agruparSuscripcionesPorUsuario(suscripciones)) {
+      // Un usuario con datos rotos no frena el aviso de los demás.
+      try {
+        const r = await avisarUsuario(usuario, subs);
+        if (r.aviso) {
+          usuarios += 1;
+          dispositivos += r.enviados;
+        }
+      } catch {
+        fallidos += 1;
+      }
+    }
+    return json({ ok: true, enviado: usuarios > 0, usuarios, dispositivos, fallidos });
   } catch (err) {
     return json({ ok: false, error: err instanceof Error ? err.message : String(err) }, 500);
   }

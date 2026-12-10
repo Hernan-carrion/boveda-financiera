@@ -33,28 +33,45 @@ describe("Edge Function send-alertas empaquetada", () => {
 
     const g = globalThis as unknown as Record<string, unknown>;
     const enviados: { endpoint: string; payload: string }[] = [];
-    const borrados: number[] = [];
+    const borrados: { id: number; user_id: string }[] = [];
     // 11/12 02:30 UTC = 10/12 23:30 en Argentina
     const RealDate = Date;
     const ahora = RealDate.parse("2026-12-11T02:30:00Z");
     const tablas: Record<string, unknown[]> = {
       configuracion: [],
       dias_trabajados: [],
-      cuentas: [{ id: 2, nombre: "Mercado Pago", tipo: "digital", moneda: "ARS", saldo: 90000 }],
-      transacciones: [{ id: 1, cuenta_id: 2, tipo: "egreso", monto: 7000, moneda: "ARS", categoria: "Comida", descripcion: "x", fecha: "2026-12-11T01:30:00Z", eliminado: null }],
+      // Dos usuarios con los MISMOS ids (la clave real es user_id + id): cada uno tiene que recibir lo suyo.
+      cuentas: [
+        { id: 2, user_id: "A", nombre: "Mercado Pago", tipo: "digital", moneda: "ARS", saldo: 90000 },
+        { id: 2, user_id: "B", nombre: "Mercado Pago", tipo: "digital", moneda: "ARS", saldo: 50000 },
+      ],
+      transacciones: [
+        { id: 1, user_id: "A", cuenta_id: 2, tipo: "egreso", monto: 7000, moneda: "ARS", categoria: "Comida", descripcion: "x", fecha: "2026-12-11T01:30:00Z", eliminado: null },
+        { id: 1, user_id: "B", cuenta_id: 2, tipo: "egreso", monto: 1234, moneda: "ARS", categoria: "Comida", descripcion: "y", fecha: "2026-12-11T01:30:00Z", eliminado: null },
+      ],
       previsiones: [],
       suscripciones: [],
       tarjetas: [],
       deudas_tarjetas: [],
       push_subscriptions: [
-        { id: 1, endpoint: "https://push/ok", p256dh: "a", auth: "b" },
-        { id: 2, endpoint: "https://push/vencido", p256dh: "a", auth: "b" },
+        { id: 1, user_id: "A", endpoint: "https://push/ok", p256dh: "a", auth: "b" },
+        { id: 2, user_id: "A", endpoint: "https://push/vencido", p256dh: "a", auth: "b" },
+        { id: 3, user_id: "B", endpoint: "https://push/b", p256dh: "a", auth: "b" },
       ],
     };
     const consulta = (t: string) => {
+      const filtros: Record<string, unknown> = {};
       const q: Record<string, unknown> = {
         gte: () => q,
-        then: (res: (v: unknown) => unknown) => res({ data: tablas[t], error: null }),
+        eq: (col: string, valor: unknown) => {
+          filtros[col] = valor;
+          return q;
+        },
+        then: (res: (v: unknown) => unknown) =>
+          res({
+            data: tablas[t].filter((f) => Object.entries(filtros).every(([c, v]) => (f as Record<string, unknown>)[c] === v)),
+            error: null,
+          }),
       };
       return q;
     };
@@ -62,7 +79,20 @@ describe("Edge Function send-alertas empaquetada", () => {
       cliente: {
         from: (t: string) => ({
           select: () => consulta(t),
-          delete: () => ({ eq: async (_: string, id: number) => void borrados.push(id) }),
+          delete: () => {
+            const f: Record<string, unknown> = {};
+            const c: { eq: (col: string, v: unknown) => unknown; then: (r: (v: unknown) => unknown) => unknown } = {
+              eq: (col, v) => {
+                f[col] = v;
+                return c;
+              },
+              then: (r) => {
+                borrados.push({ id: f.id as number, user_id: f.user_id as string });
+                return r({ error: null });
+              },
+            };
+            return c;
+          },
         }),
       },
       enviar: async (sub: { endpoint: string }, payload: string) => {
@@ -86,19 +116,26 @@ describe("Edge Function send-alertas empaquetada", () => {
       assert.equal(mal.status, 400);
 
       const res = await handler!(new Request("https://f", { method: "POST", body: JSON.stringify({ tipo: "cierre" }) }));
-      const cuerpo = (await res.json()) as { ok: boolean; enviado: boolean; dispositivos: number };
-      assert.deepEqual([cuerpo.ok, cuerpo.enviado, cuerpo.dispositivos], [true, true, 1]);
-      assert.equal(enviados.length, 1);
-      const p = JSON.parse(enviados[0].payload) as { title: string; body: string; url: string };
-      assert.equal(p.title, "🌙 Cierre del día");
-      assert.match(p.body, /gastaste \$7\.000/);
-      assert.equal(p.url, "/boveda-financiera/hoy/");
-      assert.deepEqual(borrados, [2]); // el dispositivo vencido (410) se da de baja
+      const cuerpo = (await res.json()) as { ok: boolean; enviado: boolean; usuarios: number; dispositivos: number };
+      assert.deepEqual([cuerpo.ok, cuerpo.enviado, cuerpo.usuarios, cuerpo.dispositivos], [true, true, 2, 2]);
+      assert.equal(enviados.length, 2);
+      const de = (endpoint: string) => JSON.parse(enviados.find((e) => e.endpoint === endpoint)!.payload) as { title: string; body: string; url: string };
+      // Cada usuario recibe el aviso calculado con SUS datos, en SUS dispositivos.
+      const a = de("https://push/ok");
+      assert.equal(a.title, "🌙 Cierre del día");
+      assert.match(a.body, /gastaste \$7\.000/);
+      assert.doesNotMatch(a.body, /1\.234/);
+      assert.equal(a.url, "/boveda-financiera/hoy/");
+      const b = de("https://push/b");
+      assert.match(b.body, /gastaste \$1\.234/);
+      assert.doesNotMatch(b.body, /7\.000/);
+      // El dispositivo vencido (410) se da de baja, sólo el de su dueño.
+      assert.deepEqual(borrados, [{ id: 2, user_id: "A" }]);
 
       // Sin riesgo, la alerta no manda nada.
       const alerta = await handler!(new Request("https://f", { method: "POST", body: JSON.stringify({ tipo: "alerta" }) }));
       assert.equal(((await alerta.json()) as { enviado: boolean }).enviado, false);
-      assert.equal(enviados.length, 1);
+      assert.equal(enviados.length, 2);
     } finally {
       Date.now = dateNow;
       delete g.__sim;

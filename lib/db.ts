@@ -1,4 +1,5 @@
 import Dexie, { type EntityTable, type Transaction } from "dexie";
+import { nombreBaseActual } from "./usuarioLocal";
 
 /**
  * Base de datos local (IndexedDB) de Bóveda Financiera.
@@ -368,7 +369,7 @@ export interface Prevision extends Sincronizable {
   eliminado?: boolean;
 }
 
-export const bovedaDB = new Dexie("BovedaFinancieraDB") as Dexie & {
+export const bovedaDB = new Dexie(nombreBaseActual()) as Dexie & {
   cuentas: EntityTable<Cuenta, "id">;
   transacciones: EntityTable<Transaccion, "id">;
   tarjetas: EntityTable<Tarjeta, "id">;

@@ -196,4 +196,25 @@ test.describe("flujos críticos", () => {
     await page.goto("/movimientos");
     await expect(page.getByText(/Pago tarjetas 2026-12/)).toHaveCount(1);
   });
+
+  test("cada usuario del dispositivo ve sólo sus datos", async ({ page }) => {
+    const OTRO = "22222222-2222-4222-8222-222222222222";
+    await page.goto("/");
+    await page.getByPlaceholder(/5000 nafta ypf con mp/).fill("1234 dato del primero");
+    await page.getByRole("button", { name: "Analizar" }).click();
+    await page.getByRole("button", { name: /Confirmar y guardar/ }).click();
+    await page.goto("/movimientos");
+    await expect(page.getByText("1234 dato del primero")).toBeVisible();
+
+    // Otro usuario en el mismo navegador: base propia, sin los datos del primero.
+    await page.evaluate((uid) => localStorage.setItem("huella_usuario_activo", uid), OTRO);
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Movimientos" }).first()).toBeVisible();
+    await expect(page.getByText("1234 dato del primero")).toHaveCount(0);
+
+    // Al volver el primero, sus datos siguen ahí.
+    await page.evaluate(() => localStorage.removeItem("huella_usuario_activo"));
+    await page.reload();
+    await expect(page.getByText("1234 dato del primero")).toBeVisible();
+  });
 });

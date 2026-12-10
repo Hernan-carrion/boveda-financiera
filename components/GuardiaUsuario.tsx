@@ -1,0 +1,117 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { Loader2 } from "lucide-react";
+import { toast } from "sonner";
+import { supabaseEnabled } from "@/lib/supabase";
+import { obtenerSesion } from "@/lib/sesion";
+import {
+  clavePorUsuario,
+  duenoDeDatosPrevios,
+  fijarUsuarioActivo,
+  requiereCambioDeBase,
+  usuarioActivo,
+} from "@/lib/usuarioLocal";
+import { datosPreviosDelDispositivo, moverDatosPrevios, type ResumenDatosPrevios } from "@/lib/datosPrevios";
+import { btnCls, btnGhostCls } from "@/components/ui";
+
+const CLAVE_IGNORADOS = "huella_datos_previos_ignorados";
+
+/**
+ * Asegura que la app trabaje con la base local del usuario que tiene la sesión
+ * abierta. Si la sesión es de otra cuenta que la última usada en este
+ * dispositivo, cambia de base y recarga ANTES de renderizar nada: así ni la
+ * sincronización ni las pantallas llegan a tocar datos de otro usuario.
+ *
+ * Además ofrece, una sola vez y sólo al primer usuario del dispositivo, traer
+ * los datos que había antes de que existieran las cuentas.
+ */
+export default function GuardiaUsuario({ children }: { children: React.ReactNode }) {
+  const [listo, setListo] = useState(!supabaseEnabled);
+
+  useEffect(() => {
+    if (!supabaseEnabled) return;
+    let vivo = true;
+    void obtenerSesion()
+      .then((sesion) => {
+        const uid = sesion?.user.id;
+        if (uid && requiereCambioDeBase(uid)) {
+          fijarUsuarioActivo(uid);
+          window.location.reload();
+          return;
+        }
+        if (vivo) setListo(true);
+      })
+      .catch(() => vivo && setListo(true));
+    return () => {
+      vivo = false;
+    };
+  }, []);
+
+  if (!listo) return null;
+  return (
+    <>
+      <OfertaDatosPrevios />
+      {children}
+    </>
+  );
+}
+
+function OfertaDatosPrevios() {
+  const [resumen, setResumen] = useState<ResumenDatosPrevios | null>(null);
+  const [trabajando, setTrabajando] = useState(false);
+
+  useEffect(() => {
+    const uid = usuarioActivo();
+    if (!uid || duenoDeDatosPrevios(uid) !== uid) return;
+    if (window.localStorage.getItem(clavePorUsuario(CLAVE_IGNORADOS)) === "1") return;
+    let vivo = true;
+    void datosPreviosDelDispositivo()
+      .then((r) => vivo && setResumen(r))
+      .catch(() => undefined);
+    return () => {
+      vivo = false;
+    };
+  }, []);
+
+  if (!resumen) return null;
+
+  async function traer() {
+    setTrabajando(true);
+    try {
+      await moverDatosPrevios();
+      toast.success("Datos traídos a tu cuenta");
+      window.location.reload();
+    } catch (err) {
+      setTrabajando(false);
+      toast.error("No se pudieron traer los datos", {
+        description: err instanceof Error ? err.message : undefined,
+      });
+    }
+  }
+
+  function noTraer() {
+    window.localStorage.setItem(clavePorUsuario(CLAVE_IGNORADOS), "1");
+    setResumen(null);
+  }
+
+  return (
+    <div role="alert" className="fixed inset-x-0 top-0 z-50 border-b border-amber-500/40 bg-zinc-950/95 p-4 backdrop-blur">
+      <div className="mx-auto flex max-w-3xl flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <p className="text-sm text-zinc-200">
+          <strong>Hay datos guardados en este dispositivo de antes de las cuentas</strong> ({resumen.filas} registros).
+          ¿Los traés a tu cuenta? Se mueven: dejan de estar sueltos en el dispositivo.
+        </p>
+        <div className="flex gap-2">
+          <button type="button" onClick={traer} disabled={trabajando} className={btnCls}>
+            {trabajando && <Loader2 size={16} className="animate-spin" />}
+            Traer a mi cuenta
+          </button>
+          <button type="button" onClick={noTraer} disabled={trabajando} className={btnGhostCls}>
+            No traer
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

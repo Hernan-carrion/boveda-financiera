@@ -1,6 +1,7 @@
 import type { Table } from "dexie";
 import { bovedaDB, marcarTransaccionRemota, onEscrituraLocal } from "./db";
 import { supabase as supabaseReal } from "./supabase";
+import { clavePorUsuario } from "./usuarioLocal";
 import {
   conciliarContadores,
   esMasNueva,
@@ -129,7 +130,9 @@ const SIN_CONFIG: SyncResult = {
  * por cuenta. Es el punto en común que permite sumar las diferencias cuando
  * los dos lados movieron el saldo. Vive en localStorage (es por dispositivo).
  */
-const BASE_KEY = "boveda_sync_saldo_base";
+const BASE_CLAVE = "boveda_sync_saldo_base";
+/** Una por usuario: dos cuentas en el mismo dispositivo no comparten saldos base. */
+const baseKey = () => clavePorUsuario(BASE_CLAVE);
 type Bases = Record<string, number>;
 
 const claveBase = (tabla: TablaConContadores, id: number, campo: string) =>
@@ -149,7 +152,7 @@ function derivados(tabla: TablaConContadores, valores: Record<string, number>): 
 function leerBases(): Bases {
   if (typeof window === "undefined") return {};
   try {
-    return JSON.parse(window.localStorage.getItem(BASE_KEY) ?? "{}") as Bases;
+    return JSON.parse(window.localStorage.getItem(baseKey()) ?? "{}") as Bases;
   } catch {
     return {};
   }
@@ -158,7 +161,7 @@ function leerBases(): Bases {
 function guardarBases(bases: Bases): void {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(BASE_KEY, JSON.stringify(bases));
+    window.localStorage.setItem(baseKey(), JSON.stringify(bases));
   } catch {
     /* almacenamiento no disponible: se vuelve a decidir por fecha */
   }
@@ -172,7 +175,7 @@ function guardarBases(bases: Bases): void {
 export function olvidarSaldosBase(): void {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.removeItem(BASE_KEY);
+    window.localStorage.removeItem(baseKey());
   } catch {
     /* almacenamiento no disponible */
   }
@@ -562,12 +565,13 @@ export async function pullFromCloud(
  *  Sync resiliente: cola offline, realtime y actualización al volver a la app
  * ========================================================================== */
 
-const COLA_KEY = "boveda_sync_pendiente";
+const COLA_CLAVE = "boveda_sync_pendiente";
+const colaKey = () => clavePorUsuario(COLA_CLAVE);
 
 function hayPushPendiente(): boolean {
   if (typeof window === "undefined") return false;
   try {
-    return window.localStorage.getItem(COLA_KEY) === "1";
+    return window.localStorage.getItem(colaKey()) === "1";
   } catch {
     return false;
   }
@@ -576,8 +580,8 @@ function hayPushPendiente(): boolean {
 function marcarPushPendiente(pendiente: boolean): void {
   if (typeof window === "undefined") return;
   try {
-    if (pendiente) window.localStorage.setItem(COLA_KEY, "1");
-    else window.localStorage.removeItem(COLA_KEY);
+    if (pendiente) window.localStorage.setItem(colaKey(), "1");
+    else window.localStorage.removeItem(colaKey());
   } catch {
     /* almacenamiento no disponible */
   }

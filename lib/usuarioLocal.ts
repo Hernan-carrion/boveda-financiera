@@ -71,3 +71,26 @@ export function requiereCambioDeBase(uidSesion: string | null | undefined): bool
   if (!uidSesion) return false;
   return uidSesion.toLowerCase() !== usuarioActivo();
 }
+
+export interface SituacionDeAcceso {
+  /** La app tiene la nube configurada (sin nube no hay cuentas). */
+  nubeConfigurada: boolean;
+  tieneSesion: boolean;
+  /** Ya hubo un usuario con sesión en este dispositivo. */
+  hayUsuarioPrevio: boolean;
+  enLinea: boolean;
+  /** Está en /acceso, la pantalla que recibe los enlaces de los correos. */
+  enPantallaDeAcceso: boolean;
+}
+
+/**
+ * La cuenta es obligatoria: sin sesión se muestra la pantalla de acceso en vez
+ * de la app. Excepción: un dispositivo que ya tuvo un usuario y está sin
+ * conexión puede tener la sesión vencida sin poder renovarla, y no hay que
+ * dejar a nadie afuera de sus datos por no tener internet.
+ */
+export function debePedirCuenta(s: SituacionDeAcceso): boolean {
+  if (!s.nubeConfigurada || s.tieneSesion || s.enPantallaDeAcceso) return false;
+  if (!s.enLinea && s.hayUsuarioPrevio) return false;
+  return true;
+}

@@ -166,10 +166,10 @@ function FormularioAcceso() {
   }
 
   const titulo =
-    modo === "entrar" ? "Iniciá sesión para sincronizar." : modo === "registro" ? "Creá tu cuenta." : "Recuperá tu contraseña.";
+    modo === "entrar" ? "Iniciá sesión." : modo === "registro" ? "Creá tu cuenta." : "Recuperá tu contraseña.";
   const explicacion =
     modo === "entrar"
-      ? "Cada cuenta ve sólo sus propios datos. Sin sesión, la app sigue funcionando en este dispositivo pero no sube ni baja datos."
+      ? "Cada cuenta ve sólo sus propios datos."
       : modo === "registro"
         ? "Con tu cuenta tus datos quedan respaldados en la nube y los ves desde cualquier dispositivo. Nadie más puede verlos."
         : "Escribí tu email y te mandamos un enlace para elegir una contraseña nueva.";

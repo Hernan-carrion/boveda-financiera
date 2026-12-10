@@ -132,3 +132,22 @@ describe("mover datos previos: no pisa lo más nuevo de la cuenta", () => {
     assert.equal((await bovedaDB.cuentas.get(1))?.saldo, 777);
   });
 });
+
+import { debePedirCuenta } from "./usuarioLocal";
+
+describe("cuenta obligatoria", () => {
+  const base = { nubeConfigurada: true, tieneSesion: false, hayUsuarioPrevio: false, enLinea: true, enPantallaDeAcceso: false };
+
+  it("sin sesión y con nube se pide la cuenta", () => {
+    assert.equal(debePedirCuenta(base), true);
+  });
+  it("con sesión, sin nube o en la pantalla de acceso no se pide", () => {
+    assert.equal(debePedirCuenta({ ...base, tieneSesion: true }), false);
+    assert.equal(debePedirCuenta({ ...base, nubeConfigurada: false }), false);
+    assert.equal(debePedirCuenta({ ...base, enPantallaDeAcceso: true }), false);
+  });
+  it("sin internet en un dispositivo que ya tuvo usuario no se deja afuera a nadie", () => {
+    assert.equal(debePedirCuenta({ ...base, enLinea: false, hayUsuarioPrevio: true }), false);
+    assert.equal(debePedirCuenta({ ...base, enLinea: false, hayUsuarioPrevio: false }), true);
+  });
+});

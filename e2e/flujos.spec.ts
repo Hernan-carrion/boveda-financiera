@@ -220,7 +220,7 @@ test.describe("flujos críticos", () => {
 
   test("pantalla de acceso: crear cuenta, recuperar contraseña y enlaces vencidos", async ({ page }) => {
     await page.goto("/acceso/");
-    await expect(page.getByText("Iniciá sesión para sincronizar.")).toBeVisible();
+    await expect(page.getByText("Iniciá sesión.")).toBeVisible();
 
     await page.getByRole("button", { name: "Crear una cuenta" }).click();
     await expect(page.getByText("Creá tu cuenta.")).toBeVisible();

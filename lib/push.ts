@@ -72,7 +72,7 @@ export async function activarPush(): Promise<{ ok: boolean; mensaje: string }> {
       p256dh: json.keys?.p256dh,
       auth: json.keys?.auth,
     },
-    { onConflict: "endpoint" },
+    { onConflict: "user_id,endpoint" },
   );
   if (error) {
     return { ok: false, mensaje: `No se pudo guardar la suscripción: ${error.message}` };

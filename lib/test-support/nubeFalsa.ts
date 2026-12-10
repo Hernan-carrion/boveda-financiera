@@ -11,6 +11,8 @@ export class NubeFalsa {
   private rechazos: ((tabla: string, fila: Fila) => string | null)[] = [];
   private unicas = new Map<string, string[][]>();
   readonly upserts: { tabla: string; ids: number[] }[] = [];
+  /** `onConflict` de cada upsert recibido. */
+  readonly conflictos: string[] = [];
   falloDeRed = false;
   /** Hay una sesión iniciada (los tests de "sin sesión" la apagan). */
   sesion = true;
@@ -68,8 +70,9 @@ export class NubeFalsa {
           },
         }),
       }),
-      upsert: async (cuerpo: Fila | Fila[]) => {
+      upsert: async (cuerpo: Fila | Fila[], opciones?: { onConflict?: string }) => {
         if (this.falloDeRed) return { error: { message: "Failed to fetch" } };
+        this.conflictos.push(opciones?.onConflict ?? "");
         const lote = Array.isArray(cuerpo) ? cuerpo : [cuerpo];
         for (const fila of lote) {
           for (const regla of this.rechazos) {

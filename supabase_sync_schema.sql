@@ -3,6 +3,10 @@
 -- ============================================================================
 --  Corré este script una sola vez en:  Supabase → SQL Editor → New query.
 --
+--  ⚠ Este script crea el modelo de UN SOLO USUARIO. Para varios usuarios (cada uno
+--  ve sólo lo suyo) corré después supabase_multiusuario.sql y comprobalo con
+--  supabase_multiusuario_prueba.sql.
+--
 --  Modelo de UN SOLO USUARIO: el `id` es el mismo id autoincremental que genera
 --  Dexie en el navegador y se usa como PRIMARY KEY para que `upsert` funcione
 --  (inserta si no existe, actualiza si ya está).

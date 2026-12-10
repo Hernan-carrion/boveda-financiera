@@ -15,8 +15,11 @@ import {
 /**
  * Motor de sincronización entre IndexedDB (Dexie) y Supabase.
  *
- * Modelo simple de un solo usuario: el `id` autoincremental local se usa como
- * clave primaria en Supabase, así `upsert` inserta o actualiza por `id`.
+ * Cada usuario tiene sus datos: en Supabase la clave primaria es
+ * (`user_id`, `id`). El `id` local se sube tal cual y `user_id` lo completa la
+ * nube con el usuario de la sesión (`default auth.uid()`); la seguridad por fila
+ * (RLS) hace que cada uno sólo lea y escriba lo suyo. `upsert` inserta o
+ * actualiza por esa clave.
  *
  * Reconciliación fila por fila con `last_updated` (lo sella solo cada
  * escritura local, ver lib/db.ts): un push sólo sube las filas más nuevas que
@@ -177,6 +180,17 @@ export function olvidarSaldosBase(): void {
 
 /* ------------------------------- Lectura ------------------------------ */
 
+/** Saca el dueño (`user_id`) de una fila de la nube antes de usarla en la base local. */
+function sinDueno(fila: FilaSync): FilaSync {
+  if (!("user_id" in fila)) return fila;
+  const resto = { ...fila };
+  delete resto.user_id;
+  return resto;
+}
+
+/** Clave de conflicto de los upsert: cada usuario tiene sus propios ids. */
+const CONFLICTO = "user_id,id";
+
 /** Lee una tabla entera de la nube, paginando (PostgREST corta en 1000 filas). */
 async function leerNube(tabla: string, columnas: string): Promise<FilaSync[]> {
   if (!supabase) return [];
@@ -189,7 +203,8 @@ async function leerNube(tabla: string, columnas: string): Promise<FilaSync[]> {
       .order("id")
       .range(desde, desde + PAGINA - 1);
     if (error) throw new Error(`[${tabla}] ${error.message}`);
-    const pagina = (data ?? []) as unknown as FilaSync[];
+    // `user_id` es sólo de la nube (a quién pertenece la fila): en la base local no existe.
+    const pagina = ((data ?? []) as unknown as FilaSync[]).map(sinDueno);
     filas.push(...pagina);
     if (pagina.length < PAGINA) break;
   }
@@ -208,14 +223,14 @@ async function subirFilas(
   filas: FilaSync[],
 ): Promise<{ subidas: FilaSync[]; falla?: string }> {
   if (!supabase) return { subidas: [] };
-  const lote = await supabase.from(tabla).upsert(filas, { onConflict: "id" });
+  const lote = await supabase.from(tabla).upsert(filas, { onConflict: CONFLICTO });
   if (!lote.error) return { subidas: filas };
   if (filas.length === 1) return { subidas: [], falla: `[${tabla}] ${lote.error.message}` };
 
   const subidas: FilaSync[] = [];
   let falla: string | undefined;
   for (const fila of filas) {
-    const r = await supabase.from(tabla).upsert(fila, { onConflict: "id" });
+    const r = await supabase.from(tabla).upsert(fila, { onConflict: CONFLICTO });
     if (r.error) falla ??= `[${tabla}] ${r.error.message}`;
     else subidas.push(fila);
   }

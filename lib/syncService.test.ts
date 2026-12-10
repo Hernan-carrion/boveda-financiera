@@ -592,3 +592,28 @@ describe("resúmenes de tarjeta (montos que se suman entre dispositivos)", () =>
     assert.equal((await local())?.monto_pagado, 25000);
   });
 });
+
+describe("datos por usuario en la nube", () => {
+  test("los upsert usan la clave (user_id, id): cada usuario tiene sus propios ids", async () => {
+    await agregar(gasto(100));
+    await pushToCloud();
+    assert.ok(nube.conflictos.length > 0);
+    assert.ok(nube.conflictos.every((c) => c === "user_id,id"), nube.conflictos.join(" | "));
+  });
+
+  test("el dueño (user_id) de la nube no se copia a la base local", async () => {
+    nube.sembrar("cuentas", [
+      { id: 2, user_id: "u-1", nombre: "Mercado Pago", tipo: "digital", moneda: "ARS", saldo: 500, last_updated: FUTURO },
+    ]);
+    await pullFromCloud();
+    const fila = (await bovedaDB.cuentas.get(2)) as unknown as Record<string, unknown>;
+    assert.equal(fila.saldo, 500);
+    assert.equal("user_id" in fila, false);
+  });
+
+  test("lo que se sube no lleva user_id: lo completa la nube con la sesión", async () => {
+    await agregar(gasto(100));
+    await pushToCloud();
+    for (const f of nube.filas("transacciones")) assert.equal("user_id" in f, false);
+  });
+});

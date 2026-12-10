@@ -6,6 +6,7 @@ import AppInit from "@/components/AppInit";
 import NavBar from "@/components/NavBar";
 import ToneScope from "@/components/ToneScope";
 import PinGate from "@/components/PinGate";
+import GuardiaUsuario from "@/components/GuardiaUsuario";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -78,6 +79,7 @@ export default function RootLayout({
       className={`${geistSans.variable} ${geistMono.variable} ${spaceGrotesk.variable} ${jetbrainsMono.variable} h-full antialiased`}
     >
       <body className="min-h-full text-zinc-100">
+        <GuardiaUsuario>
         <PinGate>
           <NavBar />
           <div className="flex min-h-dvh flex-col lg:pl-64">
@@ -95,6 +97,7 @@ export default function RootLayout({
         </PinGate>
         <ServiceWorkerRegister />
         <AppInit />
+        </GuardiaUsuario>
       </body>
     </html>
   );

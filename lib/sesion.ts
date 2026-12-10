@@ -1,5 +1,6 @@
 import type { Session } from "@supabase/supabase-js";
 import { supabase } from "./supabase";
+import { fijarUsuarioActivo } from "./usuarioLocal";
 
 /**
  * Sesión con la nube (Supabase Auth). La app sigue funcionando sin sesión
@@ -35,12 +36,16 @@ export async function iniciarSesion(email: string, password: string): Promise<vo
   if (!supabase) throw new Error("Supabase no está configurado.");
   const correo = email.trim();
   if (!correo || !password) throw new Error("Completá el email y la contraseña.");
-  const { error } = await supabase.auth.signInWithPassword({ email: correo, password });
+  const { data, error } = await supabase.auth.signInWithPassword({ email: correo, password });
   if (error) throw new Error(traducirErrorAuth(error.message));
+  // Desde ahora la app usa la base local de esta cuenta (ver lib/usuarioLocal.ts).
+  fijarUsuarioActivo(data.user?.id ?? null);
 }
 
 export async function cerrarSesion(): Promise<void> {
   await supabase?.auth.signOut();
+  // Sin sesión se vuelve a la base sin dueño: los datos de la cuenta quedan en su base.
+  fijarUsuarioActivo(null);
 }
 
 /** Avisa cuando se inicia o se cierra la sesión. Devuelve la función para dejar de escuchar. */

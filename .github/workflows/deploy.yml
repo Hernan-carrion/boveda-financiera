@@ -73,6 +73,9 @@ jobs:
           # igual en el bundle del cliente) — si no está configurada, el botón
           # "Activar notificaciones" de Configuración queda deshabilitado solo.
           NEXT_PUBLIC_VAPID_PUBLIC_KEY: ${{ secrets.NEXT_PUBLIC_VAPID_PUBLIC_KEY }}
+          # Nombre y contacto que muestran las páginas legales (Variables del repo).
+          NEXT_PUBLIC_RESPONSABLE: ${{ vars.NEXT_PUBLIC_RESPONSABLE }}
+          NEXT_PUBLIC_CONTACTO: ${{ vars.NEXT_PUBLIC_CONTACTO }}
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3

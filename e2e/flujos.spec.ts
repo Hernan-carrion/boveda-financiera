@@ -236,4 +236,17 @@ test.describe("flujos críticos", () => {
     await expect(page.getByText(/El enlace venció/)).toBeVisible();
     expect(page.url()).not.toContain("error");
   });
+
+  test("para crear la cuenta hay que aceptar los términos, y las páginas legales se leen", async ({ page }) => {
+    await page.goto("/acceso/");
+    await page.getByRole("button", { name: "Crear una cuenta" }).click();
+    await expect(page.getByRole("button", { name: "Crear cuenta" })).toBeDisabled();
+    await page.getByRole("checkbox").check();
+    await expect(page.getByRole("button", { name: "Crear cuenta" })).toBeEnabled();
+
+    await page.getByRole("main").getByRole("link", { name: "política de privacidad" }).click();
+    await expect(page.getByRole("heading", { name: "Política de privacidad" })).toBeVisible();
+    await page.goto("/legal/terminos/");
+    await expect(page.getByText("No es asesoramiento financiero")).toBeVisible();
+  });
 });

@@ -75,3 +75,13 @@ send-recordatorios → Invoke`).
    en cada recordatorio) y todavía no se le mandó el push para esa fecha, le
    manda una notificación a todos los dispositivos suscriptos.
 4. Tocar la notificación abre la app en `/recordatorios`.
+
+## Proteger la función (recomendado)
+
+La anon key es pública, así que con ella sola cualquiera podría disparar los
+avisos. Cargá en **Edge Functions → Secrets** un `CRON_SECRET` (una clave larga
+al azar, no la subas al repo) y agregá en el `headers` de cada cron:
+
+```sql
+'x-cron-secret', '<CRON_SECRET>'
+```

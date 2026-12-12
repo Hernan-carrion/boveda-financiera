@@ -61,3 +61,13 @@ En **Edge Functions → send-alertas → Test**, con el cuerpo
 `{"tipo":"cierre"}` (siempre manda algo) o `{"tipo":"alerta"}` (sólo manda si
 hay riesgo; responde `"enviado": false` si no). Si responde 400, falta el
 `tipo`; si responde 500, el campo `error` dice qué tabla falló.
+
+## Proteger la función (recomendado)
+
+La anon key es pública, así que con ella sola cualquiera podría disparar los
+avisos. Cargá en **Edge Functions → Secrets** un `CRON_SECRET` (una clave larga
+al azar, no la subas al repo) y agregá en el `headers` de cada cron:
+
+```sql
+'x-cron-secret', '<CRON_SECRET>'
+```

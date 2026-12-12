@@ -100,9 +100,10 @@ describe("Edge Function send-alertas empaquetada", () => {
         enviados.push({ endpoint: sub.endpoint, payload });
       },
     };
+    let secreto: string | undefined;
     let handler: ((req: Request) => Promise<Response>) | undefined;
     g.Deno = {
-      env: { get: (k: string) => (k === "SUPABASE_URL" ? "https://x.supabase.co" : "valor") },
+      env: { get: (k: string) => (k === "SUPABASE_URL" ? "https://x.supabase.co" : k === "CRON_SECRET" ? secreto : "valor") },
       serve: (h: typeof handler) => void (handler = h),
     };
     // Congela la hora: el servidor decide "hoy" con Date.now().
@@ -111,6 +112,17 @@ describe("Edge Function send-alertas empaquetada", () => {
     try {
       await import(`data:text/javascript;base64,${Buffer.from(codigo).toString("base64")}`);
       assert.ok(handler, "la función tiene que registrarse con Deno.serve");
+
+      // Con CRON_SECRET cargado, sin la cabecera no se hace nada.
+      secreto = "clave-del-cron";
+      const ajeno = await handler!(new Request("https://f", { method: "POST", body: JSON.stringify({ tipo: "cierre" }) }));
+      assert.equal(ajeno.status, 401);
+      assert.equal(enviados.length, 0);
+      const conClave = await handler!(
+        new Request("https://f", { method: "POST", headers: { "x-cron-secret": "clave-del-cron" }, body: "{}" }),
+      );
+      assert.equal(conClave.status, 400); // pasa el control y falla sólo por falta de "tipo"
+      secreto = undefined;
 
       const mal = await handler!(new Request("https://f", { method: "POST", body: "{}" }));
       assert.equal(mal.status, 400);

@@ -6,7 +6,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { Banknote } from "lucide-react";
 import { toast } from "sonner";
 import { getMontoSueldo } from "@/lib/config";
-import { cobrarSueldo } from "@/lib/actions";
+import { cobrarSueldo, type DestinoSueldo } from "@/lib/actions";
 import { bovedaDB } from "@/lib/db";
 import { FERIADOS } from "@/lib/feriados";
 import { sueldoDeHoy, type SueldoDeHoy } from "@/lib/previsiones";
@@ -58,9 +58,14 @@ function estadoDelDia(h: SueldoDeHoy | undefined): string | null {
   return "El calendario no prevé sueldo para hoy (día libre, feriado o domingo apagado).";
 }
 
+const DESTINOS: { valor: DestinoSueldo; nombre: string }[] = [
+  { valor: "mercadopago", nombre: "Mercado Pago" },
+  { valor: "efectivo", nombre: "Efectivo" },
+];
+
 /**
- * Acción rápida del dashboard: acredita un cobro de sueldo directo a Mercado
- * Pago (siempre esa cuenta). Está atada al calendario: el monto viene
+ * Acción rápida del dashboard: acredita un cobro de sueldo en Mercado Pago o en
+ * efectivo, a elección. Está atada al calendario: el monto viene
  * precargado con lo que el calendario todavía prevé para hoy (o, si no prevé
  * nada, con el de Configuración) y se puede pisar antes de confirmar. Lo que se
  * cobra acá se descuenta del sueldo previsto de hoy, así el saldo estimado no
@@ -71,6 +76,8 @@ export default function CobrarSueldoButton() {
   const hoy = useSueldoDeHoy();
   const [montoInput, setMontoInput] = useState("");
   const [cobrando, setCobrando] = useState(false);
+  const [destino, setDestino] = useState<DestinoSueldo>("mercadopago");
+  const nombreDestino = DESTINOS.find((d) => d.valor === destino)!.nombre;
 
   // Con arrastre el monto sugerido es lo que falta hoy (puede ser 0 si ya cobraste de más); sin él, el de Configuración.
   const sugerido = hoy?.conArrastre ? hoy.falta : hoy && hoy.falta > 0 ? hoy.falta : montoConfigurado;
@@ -85,8 +92,8 @@ export default function CobrarSueldoButton() {
     }
     setCobrando(true);
     try {
-      const r = await cobrarSueldo(m);
-      toast.success(`Sueldo acreditado a Mercado Pago: ${formatMoneda(r.monto, r.moneda)}`);
+      const r = await cobrarSueldo(m, destino);
+      toast.success(`Sueldo acreditado a ${nombreDestino}: ${formatMoneda(r.monto, r.moneda)}`);
       setMontoInput("");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "No se pudo acreditar el sueldo.");
@@ -99,7 +106,21 @@ export default function CobrarSueldoButton() {
     <Card className="flex flex-wrap items-center gap-3">
       <div className="flex items-center gap-2 text-zinc-300">
         <Banknote size={16} className="text-emerald-400" />
-        <span className="text-sm font-medium">Cobrar sueldo a Mercado Pago</span>
+        <span className="text-sm font-medium">Cobrar sueldo</span>
+      </div>
+      <div role="radiogroup" aria-label="Dónde cobrar el sueldo" className="flex gap-2">
+        {DESTINOS.map((d) => (
+          <button
+            key={d.valor}
+            type="button"
+            role="radio"
+            aria-checked={destino === d.valor}
+            onClick={() => setDestino(d.valor)}
+            className={destino === d.valor ? btnCls : btnGhostCls}
+          >
+            {d.nombre}
+          </button>
+        ))}
       </div>
       <input
         type="number"
@@ -136,7 +157,7 @@ export default function CobrarSueldoButton() {
       ) : null}
       {hoy?.conArrastre && <SaldoSueldo saldo={hoy.saldo} className="basis-full text-xs text-subtle" />}
       <span className="basis-full text-xs text-subtle">
-        {estadoDelDia(hoy) ?? "a Mercado Pago · podés cambiar el monto antes de cobrar"}{" "}
+        {estadoDelDia(hoy) ?? `a ${nombreDestino} · podés cambiar el monto antes de cobrar`}{" "}
         <Link href="/calendario" className="text-emerald-400 hover:underline">
           Ver el calendario
         </Link>

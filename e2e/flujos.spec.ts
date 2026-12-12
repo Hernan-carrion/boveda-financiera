@@ -249,4 +249,20 @@ test.describe("flujos críticos", () => {
     await page.goto("/legal/terminos/");
     await expect(page.getByText("No es asesoramiento financiero")).toBeVisible();
   });
+
+  test("cobrar el sueldo en efectivo lo acredita en la cuenta de efectivo", async ({ page }) => {
+    await page.goto("/");
+    await page.getByRole("radio", { name: "Efectivo" }).click();
+    await page.getByPlaceholder("Monto").fill("25000");
+    await page.getByRole("button", { name: "Cobrar", exact: true }).click();
+    await expect(page.getByText(/Sueldo acreditado a Efectivo/)).toBeVisible();
+
+    await page.goto("/movimientos");
+    await expect(page.getByText("Cobro de sueldo")).toBeVisible();
+    // Filtrando por la cuenta de efectivo el cobro sigue ahí; por Mercado Pago no.
+    await page.getByLabel("Cuenta").selectOption({ label: "Efectivo Pesos" });
+    await expect(page.getByText("Cobro de sueldo")).toBeVisible();
+    await page.getByLabel("Cuenta").selectOption({ label: "Mercado Pago" });
+    await expect(page.getByText("Cobro de sueldo")).toHaveCount(0);
+  });
 });

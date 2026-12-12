@@ -376,13 +376,25 @@ export async function borrarSuscripcion(id: number) {
 
 /* -------------------------- Sueldo -------------------------- */
 
+/** Dónde entra el sueldo cobrado. */
+export type DestinoSueldo = "mercadopago" | "efectivo";
+
+/** La cuenta "Mercado Pago", o la de efectivo en pesos (aunque la hayan renombrado). */
+async function cuentaDeSueldo(destino: DestinoSueldo) {
+  if (destino === "mercadopago") {
+    return bovedaDB.cuentas.where("nombre").equals("Mercado Pago").first();
+  }
+  const efectivo = await bovedaDB.cuentas.filter((c) => c.tipo === "efectivo" && c.moneda === "ARS").toArray();
+  return efectivo.find((c) => c.nombre === "Efectivo Pesos") ?? efectivo[0];
+}
+
 /**
- * Acredita un cobro de sueldo directo a la cuenta "Mercado Pago" (siempre
- * esa, por diseño). El monto lo elige quien llama — puede ser el que está
- * precargado en Configuración o uno distinto cargado al vuelo.
+ * Acredita un cobro de sueldo en Mercado Pago (por defecto) o en efectivo. El
+ * monto lo elige quien llama — puede ser el precargado o uno cargado al vuelo.
  */
 export async function cobrarSueldo(
   monto: number,
+  destino: DestinoSueldo = "mercadopago",
 ): Promise<{ moneda: Moneda; monto: number }> {
   if (!(monto > 0)) throw new Error("El monto debe ser mayor a 0.");
 
@@ -392,9 +404,13 @@ export async function cobrarSueldo(
     bovedaDB.transacciones,
     bovedaDB.previsiones,
     async () => {
-      const cuenta = await bovedaDB.cuentas.where("nombre").equals("Mercado Pago").first();
+      const cuenta = await cuentaDeSueldo(destino);
       if (!cuenta || cuenta.id == null) {
-        throw new Error('No encontré una cuenta llamada "Mercado Pago".');
+        throw new Error(
+          destino === "efectivo"
+            ? "No encontré una cuenta de efectivo en pesos."
+            : 'No encontré una cuenta llamada "Mercado Pago".',
+        );
       }
 
       const m = Math.abs(monto);

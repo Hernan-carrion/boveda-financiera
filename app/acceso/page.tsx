@@ -9,6 +9,7 @@ import {
   cambiarContrasena,
   LARGO_MINIMO_PASSWORD,
   leerEnlaceDeAcceso,
+  obtenerSesion,
   type EnlaceDeAcceso,
 } from "@/lib/sesion";
 
@@ -22,12 +23,15 @@ function leerEnlaceUnaVez(): EnlaceDeAcceso {
   return enlaceLeido;
 }
 
+/** Marca que sobrevive a la recarga: hay que elegir la contraseña nueva. */
+const CLAVE_RECUPERANDO = "huella_recuperando";
+
 /**
  * Destino de los enlaces de los correos de Supabase (confirmar la cuenta y
  * recuperar la contraseña). Los datos vienen en el # de la URL.
  */
 export default function AccesoPage() {
-  const [enlace, setEnlace] = useState<EnlaceDeAcceso | null>(null);
+  const [recuperando, setRecuperando] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [listo, setListo] = useState(false);
 
@@ -44,9 +48,17 @@ export default function AccesoPage() {
         .catch((e) => setError(e instanceof Error ? e.message : "No se pudo abrir el enlace."));
     }
     if (leido.tipo === "recuperacion") {
+      // Se recarga con la sesión ya abierta: recién así la app usa la base local
+      // de ESTA cuenta y no la que estaba cargada antes del enlace.
       void abrirSesionDeEnlace(leido)
-        .then(() => setEnlace(leido))
+        .then(() => {
+          window.sessionStorage.setItem(CLAVE_RECUPERANDO, "1");
+          window.location.reload();
+        })
         .catch((e) => setError(e instanceof Error ? e.message : "No se pudo abrir el enlace."));
+    }
+    if (leido.tipo === "ninguno" && window.sessionStorage.getItem(CLAVE_RECUPERANDO) === "1") {
+      void obtenerSesion().then((sesion) => sesion && setRecuperando(true));
     }
     setListo(true);
     });
@@ -61,7 +73,7 @@ export default function AccesoPage() {
           {error}
         </p>
       )}
-      {enlace?.tipo === "recuperacion" ? <NuevaContrasena /> : <CuentaNube />}
+      {recuperando ? <NuevaContrasena /> : <CuentaNube />}
     </div>
   );
 }
@@ -77,6 +89,7 @@ function NuevaContrasena() {
     setError(null);
     try {
       await cambiarContrasena(password);
+      window.sessionStorage.removeItem(CLAVE_RECUPERANDO);
       window.location.replace(`${process.env.NEXT_PUBLIC_BASE_PATH || ""}/`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "No se pudo cambiar la contraseña.");

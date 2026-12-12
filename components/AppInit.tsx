@@ -11,6 +11,7 @@ import { actualizarCotizacionAuto } from "@/lib/cotizacionAuto";
 import { copiarPresupuestosAlEmpezarElMes } from "@/lib/presupuestosActions";
 import { startAutoSync, pullFromCloud, pushConCola } from "@/lib/syncService";
 import { supabaseEnabled } from "@/lib/supabase";
+import { obtenerSesion } from "@/lib/sesion";
 import { formatMoneda, periodoActual } from "@/lib/utils";
 import { respaldarSiCorresponde } from "@/lib/backupAuto";
 
@@ -46,6 +47,13 @@ export default function AppInit() {
     let limpiar: (() => void) | undefined;
 
     async function init() {
+      // En /acceso o sin sesión no se toca ni se sincroniza ninguna base: la que
+      // está cargada puede no ser la de la cuenta que está por entrar.
+      if (supabaseEnabled) {
+        if (/\/acceso\/?$/.test(window.location.pathname)) return;
+        if (navigator.onLine && !(await obtenerSesion())) return;
+      }
+
       if (supabaseEnabled) {
         try {
           await pullFromCloud();

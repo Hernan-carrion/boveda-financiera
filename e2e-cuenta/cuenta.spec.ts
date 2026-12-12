@@ -76,3 +76,24 @@ for (const [nombre, destino] of [
     expect(await page.evaluate(() => localStorage.getItem("huella_usuario_activo"))).toBe(UID);
   });
 }
+
+test("si la sesión se cae con la app abierta, se vuelve a pedir la cuenta", async ({ page }) => {
+  await nubeDeMentira(page);
+  await page.goto("/");
+  await page.getByLabel("Email").fill(EMAIL);
+  await page.getByLabel("Contraseña").fill("clave-nueva-123");
+  await page.getByRole("button", { name: "Iniciar sesión" }).click();
+  await expect(page.getByRole("navigation", { name: "Principal" }).first()).toBeVisible();
+
+  // El servidor revoca la sesión: el siguiente intento de renovarla falla.
+  await page.route("https://nube.invalid/auth/v1/token**", (r) =>
+    r.fulfill({ status: 400, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify({ error: "invalid_grant", error_code: "refresh_token_not_found" }) }),
+  );
+  await page.evaluate(() => {
+    const clave = Object.keys(localStorage).find((k) => k.endsWith("-auth-token"))!;
+    const sesion = JSON.parse(localStorage.getItem(clave)!);
+    localStorage.setItem(clave, JSON.stringify({ ...sesion, expires_at: 1 }));
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect(page.getByText("Entrá con tu cuenta o creá una")).toBeVisible({ timeout: 20_000 });
+});

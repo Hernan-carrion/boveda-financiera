@@ -351,11 +351,15 @@ export async function pushToCloud(): Promise<SyncResult> {
   return {
     ok: false,
     message: `Subida parcial: fallaron ${errores.length} de ${TABLAS.length} tablas.`,
-    detail: errores.join(" · "),
+    // Sin sesión fallan todas las tablas por lo mismo: un solo mensaje claro.
+    detail: !conSesion && errores.some((e) => e.includes("Iniciá sesión")) ? SESION_CERRADA : errores.join(" · "),
     porTabla,
     conflictos: resultado.conflictos,
   };
 }
+
+const SESION_CERRADA =
+  "Tu sesión se cerró. Iniciá sesión de nuevo: tus datos están guardados en este dispositivo y se suben al entrar.";
 
 /** Traduce errores frecuentes a algo accionable. */
 function pistaError(err: unknown, conSesion = true): string {

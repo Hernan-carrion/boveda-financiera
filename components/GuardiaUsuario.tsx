@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { supabaseEnabled } from "@/lib/supabase";
-import { leerEnlaceDeAcceso, obtenerSesion } from "@/lib/sesion";
+import { alCambiarSesion, leerEnlaceDeAcceso, obtenerSesion } from "@/lib/sesion";
 import {
   clavePorUsuario,
   debePedirCuenta,
@@ -70,6 +70,16 @@ export default function GuardiaUsuario({ children }: { children: React.ReactNode
       vivo = false;
     };
   }, [enPantallaDeAcceso]);
+
+  // Si la sesión se cae con la app abierta (contraseña cambiada, token revocado),
+  // se recarga para pedir la cuenta en vez de seguir sincronizando sin sesión.
+  useEffect(() => {
+    let teniaSesion = false;
+    return alCambiarSesion((sesion) => {
+      if (sesion) teniaSesion = true;
+      else if (teniaSesion) window.location.reload();
+    });
+  }, []);
 
   if (!listo) return null;
   if (pedirCuenta) return <PantallaDeCuenta />;

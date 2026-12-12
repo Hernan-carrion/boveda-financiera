@@ -2,6 +2,7 @@ import type { Session } from "@supabase/supabase-js";
 import { supabase } from "./supabase";
 import { fijarUsuarioActivo } from "./usuarioLocal";
 import { desactivarPush } from "./push";
+import { VERSION_LEGAL } from "./legal";
 
 /**
  * Sesión con la nube (Supabase Auth). La app sigue funcionando sin sesión
@@ -101,7 +102,11 @@ export async function registrarse(email: string, password: string): Promise<"con
   const { data, error } = await supabase.auth.signUp({
     email: correo,
     password,
-    options: { emailRedirectTo: urlDeAcceso() },
+    options: {
+      emailRedirectTo: urlDeAcceso(),
+      // Constancia de qué versión de los términos y la privacidad aceptó, y cuándo.
+      data: { acepto_legal: VERSION_LEGAL, acepto_en: new Date().toISOString() },
+    },
   });
   if (error) throw new Error(traducirErrorAuth(error.message));
   if (data.session && data.user) {

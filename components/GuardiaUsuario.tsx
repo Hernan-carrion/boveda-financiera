@@ -17,6 +17,7 @@ import {
 import { datosPreviosDelDispositivo, moverDatosPrevios, type ResumenDatosPrevios } from "@/lib/datosPrevios";
 import { btnCls, btnGhostCls } from "@/components/ui";
 import CuentaNube from "@/components/CuentaNube";
+import { esPaginaPublica } from "@/lib/legal";
 
 const CLAVE_IGNORADOS = "huella_datos_previos_ignorados";
 
@@ -33,7 +34,7 @@ export default function GuardiaUsuario({ children }: { children: React.ReactNode
   const [listo, setListo] = useState(!supabaseEnabled);
   const [pedirCuenta, setPedirCuenta] = useState(false);
   const ruta = usePathname();
-  const enPantallaDeAcceso = /\/acceso\/?$/.test(ruta ?? "");
+  const enPantallaDeAcceso = esPaginaPublica(ruta ?? "");
 
   useEffect(() => {
     if (!supabaseEnabled) return;

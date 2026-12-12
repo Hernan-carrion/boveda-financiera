@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import type { Session } from "@supabase/supabase-js";
 import { Loader2, LogIn, LogOut, ShieldCheck, Trash2, UserPlus } from "lucide-react";
 import {
@@ -125,6 +126,7 @@ function FormularioAcceso() {
   const [modo, setModo] = useState<Modo>("entrar");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [acepta, setAcepta] = useState(false);
   const [trabajando, setTrabajando] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
@@ -201,8 +203,24 @@ function FormularioAcceso() {
           </Field>
         )}
       </div>
+      {modo === "registro" && (
+        <label className="flex items-start gap-2 text-xs text-zinc-300">
+          <input type="checkbox" className="mt-0.5 size-4" checked={acepta} onChange={(e) => setAcepta(e.target.checked)} />
+          <span>
+            Soy mayor de 18 años y acepto los{" "}
+            <Link href="/legal/terminos" className="underline underline-offset-4">
+              términos de uso
+            </Link>{" "}
+            y la{" "}
+            <Link href="/legal/privacidad" className="underline underline-offset-4">
+              política de privacidad
+            </Link>
+            .
+          </span>
+        </label>
+      )}
       <div>
-        <button type="submit" disabled={trabajando} className={btnCls}>
+        <button type="submit" disabled={trabajando || (modo === "registro" && !acepta)} className={btnCls}>
           {trabajando ? (
             <Loader2 size={16} className="animate-spin" />
           ) : modo === "registro" ? (

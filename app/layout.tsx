@@ -4,6 +4,7 @@ import "./globals.css";
 import ServiceWorkerRegister from "@/components/ServiceWorkerRegister";
 import AppInit from "@/components/AppInit";
 import NavBar from "@/components/NavBar";
+import Link from "next/link";
 import ToneScope from "@/components/ToneScope";
 import PinGate from "@/components/PinGate";
 import GuardiaUsuario from "@/components/GuardiaUsuario";
@@ -91,7 +92,14 @@ export default function RootLayout({
               <ToneScope>{children}</ToneScope>
             </main>
             <footer className="border-t border-line px-4 py-4 text-center text-xs text-subtle">
-              Huella · datos guardados sólo en este dispositivo (IndexedDB)
+              Huella ·{" "}
+              <Link href="/legal/privacidad" className="underline underline-offset-4">
+                Privacidad
+              </Link>{" "}
+              ·{" "}
+              <Link href="/legal/terminos" className="underline underline-offset-4">
+                Términos
+              </Link>
             </footer>
           </div>
         </PinGate>

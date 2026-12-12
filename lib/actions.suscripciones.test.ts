@@ -1,6 +1,6 @@
 import { beforeEach, describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { MP, ponerSaldo, reiniciarBase, saldo } from "./test-support/baseLimpia";
+import { EFECTIVO, MP, ponerSaldo, reiniciarBase, saldo } from "./test-support/baseLimpia";
 import { bovedaDB, type Suscripcion } from "./db";
 import { setTarifaMedioTurno, setTarifaTurnoCompleto } from "./config";
 import {
@@ -203,6 +203,26 @@ describe("cobrarSueldo / cobrarIngresoExtra", () => {
     assert.equal(await saldo(MP), 800000);
     const [t] = await bovedaDB.transacciones.toArray();
     assert.deepEqual([t.tipo, t.categoria, t.cuenta_id, t.descripcion], ["ingreso", "Sueldo", MP, "Cobro de sueldo"]);
+  });
+
+  test("cobrado en efectivo entra a la cuenta de efectivo en pesos y no toca Mercado Pago", async () => {
+    await cobrarSueldo(20000, "efectivo");
+    assert.equal(await saldo(EFECTIVO), 20000);
+    assert.equal(await saldo(MP), 0);
+    const [t] = await bovedaDB.transacciones.toArray();
+    assert.deepEqual([t.tipo, t.categoria, t.cuenta_id], ["ingreso", "Sueldo", EFECTIVO]);
+  });
+
+  test("efectivo renombrado: usa la cuenta de efectivo en pesos, nunca la de dólares", async () => {
+    await bovedaDB.cuentas.update(EFECTIVO, { nombre: "Billetera" });
+    await cobrarSueldo(5000, "efectivo");
+    assert.equal(await saldo(EFECTIVO), 5000);
+  });
+
+  test("sin cuenta de efectivo en pesos falla y no guarda nada", async () => {
+    await bovedaDB.cuentas.delete(EFECTIVO);
+    await assert.rejects(cobrarSueldo(1000, "efectivo"), /efectivo/i);
+    assert.equal(await bovedaDB.transacciones.count(), 0);
   });
 
   test("rechaza montos que no son mayores a 0 sin tocar nada", async () => {

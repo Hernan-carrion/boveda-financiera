@@ -352,6 +352,7 @@ describe("sesión con la nube (la nube cerrada a usuarios anónimos)", () => {
     assert.equal(r.ok, false);
     assert.match(r.detail ?? "", /Iniciá sesión/);
     assert.doesNotMatch(r.detail ?? "", /schema\.sql/);
+    assert.doesNotMatch(r.detail ?? "", /row-level security|·/, "un solo aviso, sin la lista técnica de tablas");
     assert.equal(await bovedaDB.transacciones.count(), 1, "lo local no se toca");
   });
 

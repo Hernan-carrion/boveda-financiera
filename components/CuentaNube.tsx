@@ -122,6 +122,15 @@ function SesionAbierta({ email }: { email: string }) {
   );
 }
 
+/** Recarga con la cuenta ya abierta; desde /acceso además lleva a la portada. */
+function entrarALaApp() {
+  if (/\/acceso\/?$/.test(window.location.pathname)) {
+    window.location.replace(`${process.env.NEXT_PUBLIC_BASE_PATH || ""}/`);
+  } else {
+    window.location.reload();
+  }
+}
+
 function FormularioAcceso() {
   const [modo, setModo] = useState<Modo>("entrar");
   const [email, setEmail] = useState("");
@@ -146,14 +155,14 @@ function FormularioAcceso() {
       if (modo === "entrar") {
         await iniciarSesion(email, password);
         setPassword("");
-        window.location.reload();
+        entrarALaApp();
         return;
       }
       if (modo === "registro") {
         const resultado = await registrarse(email, password);
         setPassword("");
         if (resultado === "listo") {
-          window.location.reload();
+          entrarALaApp();
           return;
         }
         setAviso("Listo. Te mandamos un correo: abrí el enlace para confirmar tu cuenta y después iniciá sesión.");

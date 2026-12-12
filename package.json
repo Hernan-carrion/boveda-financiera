@@ -9,7 +9,7 @@
     "start": "next start",
     "lint": "eslint",
     "test": "node --import tsx --no-warnings --test \"lib/**/*.test.ts\"",
-    "test:e2e": "playwright test",
+    "test:e2e": "playwright test && playwright test -c playwright.cuenta.config.ts",
     "build:alertas": "node scripts/build-alertas.mjs"
   },
   "dependencies": {

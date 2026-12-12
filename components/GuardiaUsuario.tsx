@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { supabaseEnabled } from "@/lib/supabase";
-import { obtenerSesion } from "@/lib/sesion";
+import { leerEnlaceDeAcceso, obtenerSesion } from "@/lib/sesion";
 import {
   clavePorUsuario,
   debePedirCuenta,
@@ -38,6 +38,12 @@ export default function GuardiaUsuario({ children }: { children: React.ReactNode
 
   useEffect(() => {
     if (!supabaseEnabled) return;
+    // Si Supabase devuelve el enlace de un correo a otra página (por ejemplo a la
+    // portada, cuando /acceso no está en las Redirect URLs), se lleva a /acceso.
+    if (!/\/acceso\/?$/.test(window.location.pathname) && leerEnlaceDeAcceso(window.location.hash).tipo !== "ninguno") {
+      window.location.replace(`${process.env.NEXT_PUBLIC_BASE_PATH || ""}/acceso/${window.location.hash}`);
+      return;
+    }
     let vivo = true;
     void obtenerSesion()
       .then((sesion) => {

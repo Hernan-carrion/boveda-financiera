@@ -41,6 +41,10 @@ const json = (cuerpo: unknown, status = 200) =>
   new Response(JSON.stringify(cuerpo), { status, headers: { "Content-Type": "application/json" } });
 
 Deno.serve(async (req) => {
+  // La anon key es pública: sin esto cualquiera podría disparar los avisos.
+  const secreto = Deno.env.get("CRON_SECRET");
+  if (secreto && req.headers.get("x-cron-secret") !== secreto) return json({ ok: false, error: "No autorizado" }, 401);
+
   const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
   const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
   webpush.setVapidDetails(

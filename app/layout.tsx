@@ -45,6 +45,13 @@ export const metadata: Metadata = {
     "Gestión de finanzas personales 100% local: cuentas, tarjetas y préstamos, multimoneda y offline.",
   manifest: `${BASE}/manifest.json`,
   applicationName: "Huella",
+  robots: { index: false, follow: false },
+  referrer: "strict-origin-when-cross-origin",
+  openGraph: {
+    title: "Huella",
+    description: "Tus finanzas y tu día, en un solo lugar.",
+    images: [{ url: `https://hernan-carrion.github.io${BASE}/icon-512.png`, width: 512, height: 512 }],
+  },
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",
@@ -69,6 +76,23 @@ export const viewport: Viewport = {
   initialScale: 1,
 };
 
+/**
+ * Limita adónde puede conectarse la página y qué puede cargar. Sólo en el build
+ * publicado: en desarrollo Next necesita eval y websockets locales.
+ */
+const POLITICA_DE_CONTENIDO = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "font-src 'self' data:",
+  "connect-src 'self' https://*.supabase.co wss://*.supabase.co",
+  "worker-src 'self'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+].join("; ");
+
 export default function RootLayout({
   children,
 }: {
@@ -79,6 +103,11 @@ export default function RootLayout({
       lang="es"
       className={`${geistSans.variable} ${geistMono.variable} ${spaceGrotesk.variable} ${jetbrainsMono.variable} h-full antialiased`}
     >
+      <head>
+        {process.env.NODE_ENV === "production" && (
+          <meta httpEquiv="Content-Security-Policy" content={POLITICA_DE_CONTENIDO} />
+        )}
+      </head>
       <body className="min-h-full text-zinc-100">
         <GuardiaUsuario>
         <PinGate>

@@ -110,7 +110,13 @@ function avanzarSiVencida(
   return actual;
 }
 
-Deno.serve(async () => {
+Deno.serve(async (req) => {
+  // La anon key es pública: sin esto cualquiera podría disparar los avisos.
+  const secreto = Deno.env.get("CRON_SECRET");
+  if (secreto && req.headers.get("x-cron-secret") !== secreto) {
+    return new Response(JSON.stringify({ ok: false, error: "No autorizado" }), { status: 401 });
+  }
+
   const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
     auth: { persistSession: false },
   });

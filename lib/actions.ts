@@ -753,10 +753,15 @@ export async function marcarHabito(habito_id: number, fecha: string, hecho: bool
 
 /* -------------------------- Exportación CSV -------------------------- */
 
-/** Escapa un valor para CSV (comillas dobles + separador coma). */
-function csvCell(v: unknown): string {
-  const s = v == null ? "" : String(v);
-  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+/**
+ * Escapa un valor para CSV (comillas dobles + separador coma). Un texto que
+ * empieza con =, +, -, @ o tabulación lleva un apóstrofo adelante: si no, Excel
+ * lo ejecuta como fórmula al abrir el archivo.
+ */
+export function csvCell(v: unknown): string {
+  const crudo = v == null ? "" : String(v);
+  const s = typeof v === "string" && /^[=+\-@\t\r]/.test(crudo) ? `'${crudo}` : crudo;
+  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
 /** Convierte toda la tabla `transacciones` de Dexie a texto CSV. */

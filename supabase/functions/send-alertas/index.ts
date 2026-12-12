@@ -521,6 +521,14 @@ function inicioCobrosSueldo(config, hoy = /* @__PURE__ */ new Date()) {
 
 // lib/alertasPush.ts
 var OFFSET_ARGENTINA_MS = 3 * 60 * 60 * 1e3;
+function agruparSuscripcionesPorUsuario(subs) {
+  const porUsuario = /* @__PURE__ */ new Map();
+  for (const sub of subs) {
+    if (!sub.user_id) continue;
+    porUsuario.set(sub.user_id, [...porUsuario.get(sub.user_id) ?? [], sub]);
+  }
+  return porUsuario;
+}
 function paredArgentina(instanteMs) {
   const a = new Date(instanteMs - OFFSET_ARGENTINA_MS);
   return new Date(a.getUTCFullYear(), a.getUTCMonth(), a.getUTCDate(), a.getUTCHours(), a.getUTCMinutes(), a.getUTCSeconds());
@@ -602,29 +610,30 @@ Deno.serve(async (req) => {
   }
   const supabase = createClient(SUPABASE_URL, SERVICE_KEY, { auth: { persistSession: false } });
   const ahora = Date.now();
-  const leer = async (tabla, desdeFecha) => {
-    const q = supabase.from(tabla).select("*");
-    const { data, error } = await (desdeFecha ? q.gte("fecha", desdeFecha) : q);
+  const leer = async (tabla, usuario, desdeFecha) => {
+    let q = supabase.from(tabla).select("*");
+    if (usuario) q = q.eq("user_id", usuario);
+    if (desdeFecha) q = q.gte("fecha", desdeFecha);
+    const { data, error } = await q;
     if (error) throw new Error(`${tabla}: ${error.message}`);
     return data ?? [];
   };
-  try {
-    const configuracion = await leer("configuracion");
+  const avisarUsuario = async (usuario, subs) => {
+    const configuracion = await leer("configuracion", usuario);
     const desde = desdeMovimientos(configuracion, ahora);
     const filas = {
       configuracion,
-      cuentas: await leer("cuentas"),
-      transacciones: await leer("transacciones", desde),
-      previsiones: await leer("previsiones"),
-      suscripciones: await leer("suscripciones"),
-      tarjetas: await leer("tarjetas"),
-      deudas_tarjetas: await leer("deudas_tarjetas"),
-      dias_trabajados: await leer("dias_trabajados")
+      cuentas: await leer("cuentas", usuario),
+      transacciones: await leer("transacciones", usuario, desde),
+      previsiones: await leer("previsiones", usuario),
+      suscripciones: await leer("suscripciones", usuario),
+      tarjetas: await leer("tarjetas", usuario),
+      deudas_tarjetas: await leer("deudas_tarjetas", usuario),
+      dias_trabajados: await leer("dias_trabajados", usuario)
     };
     const contexto = armarContexto(filas, ahora);
     const aviso = tipo === "alerta" ? avisoSaldoEnRiesgo(contexto) : avisoCierreDelDia(contexto);
-    if (!aviso) return json({ ok: true, enviado: false });
-    const subs = await leer("push_subscriptions");
+    if (!aviso) return { aviso: null, enviados: 0 };
     const payload = JSON.stringify({ title: aviso.title, body: aviso.body, url: BASE_APP + aviso.url });
     let enviados = 0;
     for (const sub of subs) {
@@ -633,10 +642,30 @@ Deno.serve(async (req) => {
         enviados += 1;
       } catch (err) {
         const status = err.statusCode;
-        if (status === 404 || status === 410) await supabase.from("push_subscriptions").delete().eq("id", sub.id);
+        if (status === 404 || status === 410) {
+          await supabase.from("push_subscriptions").delete().eq("id", sub.id).eq("user_id", usuario);
+        }
       }
     }
-    return json({ ok: true, enviado: true, dispositivos: enviados, aviso: aviso.title });
+    return { aviso, enviados };
+  };
+  try {
+    const suscripciones = await leer("push_subscriptions");
+    let usuarios = 0;
+    let dispositivos = 0;
+    let fallidos = 0;
+    for (const [usuario, subs] of agruparSuscripcionesPorUsuario(suscripciones)) {
+      try {
+        const r = await avisarUsuario(usuario, subs);
+        if (r.aviso) {
+          usuarios += 1;
+          dispositivos += r.enviados;
+        }
+      } catch {
+        fallidos += 1;
+      }
+    }
+    return json({ ok: true, enviado: usuarios > 0, usuarios, dispositivos, fallidos });
   } catch (err) {
     return json({ ok: false, error: err instanceof Error ? err.message : String(err) }, 500);
   }

@@ -1,8 +1,8 @@
-import { describe, test } from "node:test";
+import { describe, test, it } from "node:test";
 import assert from "node:assert/strict";
 import type { Cuenta, Prevision, Transaccion } from "./db.ts";
 import { CLAVE_PUSH_ALERTA_SALDO, CLAVE_PUSH_CIERRE_DIA } from "./clavesConfig.ts";
-import { armarContexto, avisoCierreDelDia, avisoSaldoEnRiesgo, desdeMovimientos, sinNulos, type FilasServidor } from "./alertasPush.ts";
+import { agruparSuscripcionesPorUsuario, armarContexto, avisoCierreDelDia, avisoSaldoEnRiesgo, desdeMovimientos, sinNulos, type FilasServidor } from "./alertasPush.ts";
 
 // 10/12/2026 23:30 en Argentina = 11/12 02:30 UTC: el servidor está en "mañana" y la app en "hoy".
 const AHORA = Date.parse("2026-12-11T02:30:00Z");
@@ -103,5 +103,22 @@ describe("armado", () => {
     const con = desdeMovimientos([{ clave: "sueldo_diario_arrastre_desde", valor: "2026-12-01" }], AHORA);
     assert.ok(con < sin);
     assert.ok(Date.parse(sin) <= AHORA);
+  });
+});
+
+describe("avisos push por usuario", () => {
+  const sub = (id: number, user_id: string) => ({ id, user_id, endpoint: `e${id}`, p256dh: "p", auth: "a" });
+
+  it("agrupa los dispositivos de cada usuario por separado", () => {
+    const g = agruparSuscripcionesPorUsuario([sub(1, "A"), sub(2, "B"), sub(3, "A")]);
+    assert.deepEqual([...g.keys()], ["A", "B"]);
+    assert.deepEqual(g.get("A")?.map((x) => x.id), [1, 3]);
+    assert.deepEqual(g.get("B")?.map((x) => x.id), [2]);
+  });
+
+  it("ignora suscripciones sin dueño y no inventa usuarios", () => {
+    const g = agruparSuscripcionesPorUsuario([sub(1, ""), sub(2, "B")]);
+    assert.deepEqual([...g.keys()], ["B"]);
+    assert.equal(agruparSuscripcionesPorUsuario([]).size, 0);
   });
 });

@@ -265,4 +265,19 @@ test.describe("flujos críticos", () => {
     await page.getByLabel("Cuenta").selectOption({ label: "Mercado Pago" });
     await expect(page.getByText("Cobro de sueldo")).toHaveCount(0);
   });
+
+  test("en domingo apagado el saldo a favor se ve pero no se puede cobrar", async ({ page }) => {
+    await page.clock.install({ time: new Date("2026-12-12T15:00:00") }); // sábado
+    await page.goto("/configuracion");
+    await page.getByRole("switch", { name: /Llevar la cuenta del sueldo entre días/ }).click();
+    await expect(page.getByText(/se cuenta desde hoy/)).toBeVisible();
+    await page.goto("/calendario");
+    await page.getByRole("switch", { name: /Cobro los domingos/ }).click();
+
+    await page.clock.setFixedTime(new Date("2026-12-13T15:00:00")); // domingo, sin haber cobrado
+    await page.goto("/");
+    await expect(page.getByText(/Hoy no es día de cobro: tenés .* a favor/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Cobrar", exact: true })).toBeDisabled();
+    await expect(page.getByRole("button", { name: /Cobrar turno/ })).toHaveCount(0);
+  });
 });

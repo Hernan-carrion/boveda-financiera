@@ -37,6 +37,12 @@ function useSueldoDeHoy(): (SueldoDeHoy & { conArrastre: boolean }) | undefined 
 /** Lo que dice el calendario del sueldo de hoy, en una línea. */
 function estadoDelDia(h: SueldoDeHoy | undefined): string | null {
   if (!h) return null;
+  if (h.arrastre !== 0 && h.previsto === 0) {
+    const dif = formatMoneda(Math.abs(h.arrastre), "ARS");
+    return h.arrastre > 0
+      ? `Hoy no es día de cobro: tenés ${dif} a favor para el próximo día de trabajo.`
+      : `Hoy no es día de cobro. Los ${dif} cobrados de más se descuentan el próximo día de trabajo.`;
+  }
   if (h.arrastre !== 0) {
     const dif = formatMoneda(Math.abs(h.arrastre), "ARS");
     const prefijo =
@@ -83,6 +89,9 @@ export default function CobrarSueldoButton() {
   const sugerido = hoy?.conArrastre ? hoy.falta : hoy && hoy.falta > 0 ? hoy.falta : montoConfigurado;
   const montoStr =
     montoInput !== "" ? montoInput : sugerido && sugerido > 0 ? String(sugerido) : "";
+
+  // Con la cuenta del sueldo entre días, en un día sin trabajo no se cobra.
+  const sinCobroHoy = !!hoy?.conArrastre && hoy.previsto === 0;
 
   async function cobrar(monto?: number) {
     const m = monto ?? Number(montoStr);
@@ -134,7 +143,7 @@ export default function CobrarSueldoButton() {
       <button
         type="button"
         onClick={() => cobrar()}
-        disabled={cobrando || !(Number(montoStr) > 0)}
+        disabled={cobrando || sinCobroHoy || !(Number(montoStr) > 0)}
         className={btnCls}
       >
         {cobrando ? "Acreditando…" : "Cobrar"}
@@ -155,6 +164,15 @@ export default function CobrarSueldoButton() {
           {hoy.turnosCobrados ?? 0} de {hoy.turnos}
         </p>
       ) : null}
+      {sinCobroHoy && (
+        <p className="basis-full text-xs text-amber-300">
+          Si hoy trabajaste igual, marcá el día en{" "}
+          <Link href="/sueldo" className="underline underline-offset-4">
+            Cuenta sueldo
+          </Link>{" "}
+          y vas a poder cobrar.
+        </p>
+      )}
       {hoy?.conArrastre && <SaldoSueldo saldo={hoy.saldo} className="basis-full text-xs text-subtle" />}
       <span className="basis-full text-xs text-subtle">
         {estadoDelDia(hoy) ?? `a ${nombreDestino} · podés cambiar el monto antes de cobrar`}{" "}

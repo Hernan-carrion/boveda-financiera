@@ -429,7 +429,10 @@ function arrastresDesdeHoy(
     if (f > hasta) break;
     out.set(f, c);
     const base = montoDelDia(config, f);
-    c = Math.min(0, c + base - (f === h ? (cobrados[f] ?? 0) : 0));
+    const resto = c + base - (f === h ? (cobrados[f] ?? 0) : 0);
+    // En un día de trabajo lo que falta se cobra ese día; en uno sin trabajo (domingo
+    // apagado, libre, feriado) la deuda sigue esperando al próximo.
+    c = base > 0 ? Math.min(0, resto) : resto;
   }
   return out;
 }
@@ -470,11 +473,12 @@ export function sueldoDiarioEnMes(
     const base = marcado ?? config.monto;
     if (arrastre && fecha >= desdeHoy) {
       // Con arrastre: lo de hoy = el día + lo que se debe (o menos lo cobrado de más) − lo cobrado hoy.
+      // Sin trabajo ese día no hay ingreso previsto, aunque queden deudas de antes.
+      if (!trabaja || base <= 0) continue;
       const debe = Math.max(
         0,
-        (trabaja ? base : 0) + (arrastre.get(fecha) ?? 0) - (fecha === desdeHoy ? (cobrados[fecha] ?? 0) : 0),
+        base + (arrastre.get(fecha) ?? 0) - (fecha === desdeHoy ? (cobrados[fecha] ?? 0) : 0),
       );
-      if (debe <= 0 && !trabaja) continue;
       out.push({
         clave: `sd-${fecha}`,
         fecha,
@@ -751,7 +755,8 @@ export function sueldoDeHoy(
   const cobrados = sueldoCobradoPorDia(transacciones);
   const cobrado = cobrados[fecha] ?? 0;
   const arrastre = cfg?.arrastreDesde ? arrastreSueldo(cfg, hoy, cobrados) : 0;
-  const falta = Math.max(0, Math.round((previsto + arrastre - cobrado) * 100) / 100);
+  // En un día sin sueldo no se cobra: el saldo a favor espera al próximo día de trabajo.
+  const falta = previsto > 0 ? Math.max(0, Math.round((previsto + arrastre - cobrado) * 100) / 100) : 0;
   return {
     previsto,
     cobrado,

@@ -1157,13 +1157,39 @@ describe("arrastre del sueldo diario (dos turnos de 20.000, lo cobrado de más o
     assert.equal(deHoy(cfg(), 11, cobrados).monto, 30000); // 40.000 + 10.000 − 20.000
   });
 
-  test("un día sin sueldo (domingo apagado) igual muestra lo que te deben", () => {
+  test("un domingo apagado no muestra sueldo: lo que te deben pasa al lunes", () => {
     const c = cfg({ domingos: false, arrastreDesde: "2026-12-09" });
     const o = sueldoDiarioEnMes(c, dic, hoy(13), { "2026-12-12": 30000 }); // 13 = domingo
-    const dom = o.find((x) => x.fecha === "2026-12-13");
-    assert.ok(dom, "debería ofrecer cobrar lo adeudado");
-    // 9, 10, 11 y 12 corresponden (160.000), se cobró 30.000 el 12
-    assert.equal(dom!.monto, 130000);
+    assert.equal(o.find((x) => x.fecha === "2026-12-13"), undefined);
+    // 9, 10, 11 y 12 corresponden (160.000), se cobró 30.000; el lunes suma además su día.
+    assert.equal(o.find((x) => x.fecha === "2026-12-14")?.monto, 170000);
+    assert.equal(o.find((x) => x.fecha === "2026-12-15")?.monto, 40000);
+  });
+
+  test("tampoco en un día libre ni en un día marcado sin turno", () => {
+    const libre = cfg({ diasLibres: ["2026-12-11"], arrastreDesde: "2026-12-10" });
+    const o = sueldoDiarioEnMes(libre, dic, hoy(11), {});
+    assert.equal(o.find((x) => x.fecha === "2026-12-11"), undefined);
+    assert.equal(o.find((x) => x.fecha === "2026-12-12")?.monto, 80000);
+
+    const sinTurno = cfg({ diasMarcados: { "2026-12-11": 0 }, arrastreDesde: "2026-12-10" });
+    const p = sueldoDiarioEnMes(sinTurno, dic, hoy(11), {});
+    assert.equal(p.find((x) => x.fecha === "2026-12-11"), undefined);
+    assert.equal(p.find((x) => x.fecha === "2026-12-12")?.monto, 80000);
+  });
+
+  test("lo cobrado un domingo se descuenta de la deuda que pasa al lunes", () => {
+    const c = cfg({ domingos: false, arrastreDesde: "2026-12-12" });
+    const o = sueldoDiarioEnMes(c, dic, hoy(13), { "2026-12-13": 10000 });
+    assert.equal(o.find((x) => x.fecha === "2026-12-14")?.monto, 70000); // 40.000 del sábado − 10.000 + lunes
+  });
+
+  test("en un día sin trabajo el saldo a favor se ve pero no hay nada para cobrar", () => {
+    const c = cfg({ domingos: false, arrastreDesde: "2026-12-12" });
+    const domingo = sueldoDeHoy(datos({ sueldoDiario: c }), [], hoy(13));
+    assert.deepEqual([domingo.previsto, domingo.falta, domingo.saldo], [0, 0, 40000]);
+    const lunes = sueldoDeHoy(datos({ sueldoDiario: c }), [], hoy(14));
+    assert.deepEqual([lunes.previsto, lunes.falta], [40000, 80000]);
   });
 
   test("sin arrastre el sueldo diario se comporta como antes", () => {

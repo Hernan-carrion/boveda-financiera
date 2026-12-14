@@ -218,7 +218,8 @@ function arrastresDesdeHoy(config, hasta, hoy, cobrados) {
     if (f2 > hasta) break;
     out.set(f2, c);
     const base = montoDelDia(config, f2);
-    c = Math.min(0, c + base - (f2 === h ? cobrados[f2] ?? 0 : 0));
+    const resto = c + base - (f2 === h ? cobrados[f2] ?? 0 : 0);
+    c = base > 0 ? Math.min(0, resto) : resto;
   }
   return out;
 }
@@ -236,11 +237,11 @@ function sueldoDiarioEnMes(config, key, hoy = /* @__PURE__ */ new Date(), cobrad
     const trabaja = marcado !== void 0 ? fecha >= fechaIso(hoy.getFullYear(), hoy.getMonth(), 1) : diaConSueldoAutomatico(fecha, config.domingos, hoy) && !libres.has(fecha) && !(feriados.has(fecha) && !trabajados.has(fecha));
     const base = marcado ?? config.monto;
     if (arrastre && fecha >= desdeHoy) {
+      if (!trabaja || base <= 0) continue;
       const debe = Math.max(
         0,
-        (trabaja ? base : 0) + (arrastre.get(fecha) ?? 0) - (fecha === desdeHoy ? cobrados[fecha] ?? 0 : 0)
+        base + (arrastre.get(fecha) ?? 0) - (fecha === desdeHoy ? cobrados[fecha] ?? 0 : 0)
       );
-      if (debe <= 0 && !trabaja) continue;
       out.push({
         clave: `sd-${fecha}`,
         fecha,

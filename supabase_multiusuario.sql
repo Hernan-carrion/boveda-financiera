@@ -30,6 +30,7 @@ declare
   dueno uuid;
   t text;
   pk_actual text;
+  pol text;
   tablas constant text[] := array[
     'cuentas','transacciones','tarjetas','deudas_tarjetas','inversiones',
     'prestamos','presupuestos','suscripciones','metas_ahorro','configuracion',
@@ -82,8 +83,10 @@ begin
   -- 4) Seguridad por fila: cada usuario sólo ve y escribe lo suyo.
   foreach t in array tablas || array['push_subscriptions'] loop
     execute format('alter table public.%I enable row level security', t);
-    execute format('drop policy if exists "boveda_rw" on public.%I', t);
-    execute format('drop policy if exists "usuario_propio" on public.%I', t);
+    -- Borra CUALQUIER otra política (las permisivas se suman y abrirían los datos a todos).
+    for pol in select policyname from pg_policies where schemaname = 'public' and tablename = t loop
+      execute format('drop policy %I on public.%I', pol, t);
+    end loop;
     execute format(
       'create policy "usuario_propio" on public.%I for all to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid())',
       t

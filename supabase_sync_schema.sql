@@ -283,8 +283,9 @@ create table if not exists public.push_subscriptions (
 -- ============================================================================
 --  SEGURIDAD (RLS) — REQUERIDO para que el sync pueda escribir
 -- ----------------------------------------------------------------------------
---  Estas políticas dan acceso SÓLO a usuarios autenticados (tu cuenta de
---  Supabase Auth). La `anon key` es pública —viaja dentro de la app y el
+--  Estas políticas dan a cada usuario autenticado acceso SÓLO a sus propias filas
+--  (user_id = auth.uid()). Si todavía no corriste supabase_multiusuario.sql,
+--  las tablas quedan cerradas para todos hasta que lo hagas. La `anon key` es pública —viaja dentro de la app y el
 --  repo es público—: con ella sola no se puede leer ni escribir nada.
 --
 --  Antes de correr este bloque:
@@ -302,7 +303,6 @@ create table if not exists public.push_subscriptions (
 do $$
 declare
   t text;
-  roles constant text := 'authenticated';
 begin
   foreach t in array array['cuentas','transacciones','tarjetas',
                            'deudas_tarjetas','inversiones','prestamos',
@@ -313,10 +313,18 @@ begin
                            'push_subscriptions']
   loop
     execute format('alter table public.%I enable row level security;', t);
+    -- ⚠ Esta política dejaba que cualquier usuario con sesión viera TODO. Ya no se crea.
     execute format('drop policy if exists "boveda_rw" on public.%I;', t);
-    execute format(
-      'create policy "boveda_rw" on public.%I for all to %s using (true) with check (true);',
-      t, roles
-    );
+    -- Cada uno ve sólo lo suyo (requiere la columna user_id: ver supabase_multiusuario.sql).
+    if exists (
+      select 1 from information_schema.columns
+      where table_schema = 'public' and table_name = t and column_name = 'user_id'
+    ) then
+      execute format('drop policy if exists "usuario_propio" on public.%I;', t);
+      execute format(
+        'create policy "usuario_propio" on public.%I for all to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid());',
+        t
+      );
+    end if;
   end loop;
 end $$;
